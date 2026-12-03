@@ -24,6 +24,9 @@ const NET_RX_WINDOW_MS: i64 = 15_000;
 pub struct AccessCheck {
     pub started: i64,
     pub over_end: Option<i64>,
+    /// The radio has taken the whole burst. The answer window doesn't
+    /// close before that.
+    pub written: bool,
     pub ack_at: Option<i64>,
     pub ack_text: Option<String>,
     pub done: bool,
@@ -496,7 +499,7 @@ impl Engine {
     }
 
     fn on_rx_calls(&mut self, port: &str, c: RxCalls) {
-        let me = self.station.callsign.clone();
+        let me = base_call(&self.station.callsign);
         let Some(l) = self.ports.get_mut(port).and_then(|p| p.link.as_mut()) else {
             return;
         };
@@ -517,7 +520,7 @@ impl Engine {
     }
 
     fn on_rx_message(&mut self, port: &str, m: RxMessage) {
-        let me = self.station.callsign.clone();
+        let me = base_call(&self.station.callsign);
         let Some(l) = self.ports.get_mut(port).and_then(|p| p.link.as_mut()) else {
             return;
         };
@@ -592,10 +595,34 @@ impl Engine {
         }
         if let Some(l) = self.ports.get_mut(port).and_then(|p| p.link.as_mut()) {
             l.guard.on_transmitted(now);
+            // The repeater answers every over with the same header (WX4GPB
+            // C: "UR?" to KK4ODA, on-air test R1), so the next answer must
+            // not be dropped as a repeat of the last one.
+            l.last_rx_calls = None;
             let end = unix_ms() + air_ms as i64;
             l.last_burst_end = Some(end);
             if let Some(chk) = l.check.as_mut().filter(|k| !k.done && k.over_end.is_none()) {
                 chk.over_end = Some(end);
+                chk.written = false;
+            }
+        }
+    }
+
+    /// The radio took the whole burst. On a repeater the IC-9700 can take
+    /// data seconds after hand-off (4.5-29 s, on-air tests R1/R2), so an
+    /// access check's answer window starts no earlier than now.
+    pub(super) fn on_written(&mut self, port: &str) {
+        let now = unix_ms();
+        if let Some(chk) = self
+            .ports
+            .get_mut(port)
+            .and_then(|p| p.link.as_mut())
+            .and_then(|l| l.check.as_mut())
+            .filter(|k| !k.done)
+        {
+            if let Some(end) = chk.over_end.as_mut() {
+                *end = (*end).max(now);
+                chk.written = true;
             }
         }
     }
@@ -789,6 +816,7 @@ impl Engine {
                 l.check = Some(AccessCheck {
                     started: unix_ms(),
                     over_end: None,
+                    written: false,
                     ack_at: None,
                     ack_text: None,
                     done: false,
@@ -821,7 +849,7 @@ impl Engine {
             let Some(chk) = l.check.as_mut().filter(|k| !k.done) else {
                 continue;
             };
-            let waited_out = chk.over_end.is_some_and(|e| now > e + 6_000);
+            let waited_out = chk.written && chk.over_end.is_some_and(|e| now > e + 6_000);
             let gave_up = now > chk.started + 120_000;
             if waited_out || gave_up || (chk.ack_at.is_some() && chk.ack_text.is_some()) {
                 chk.done = true;
@@ -864,6 +892,12 @@ impl Engine {
             self.publish("port.accessCheck", json!({ "portId": n, "result": result }));
         }
     }
+}
+
+/// The call sign without an SSID ("KK4ODA-1" -> "KK4ODA"): the radio's
+/// MY call, which the repeater answers.
+fn base_call(call: &str) -> String {
+    call.split('-').next().unwrap_or(call).trim().to_string()
 }
 
 #[cfg(test)]

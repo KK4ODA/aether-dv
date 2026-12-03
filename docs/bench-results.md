@@ -1,6 +1,6 @@
 # Bench results
 
-Results of the tests in [bench-tests.md](bench-tests.md). Validation level: **Hardware** (two radios on simplex, low power, a few metres apart). Not yet through a repeater or against D-RATS.
+Results of the tests in [bench-tests.md](bench-tests.md). Validation level: **Hardware** (two radios on simplex, low power, a few metres apart) and, since 2026-12-02, **on air** through WX4GPB C (see the last section). Not yet against D-RATS.
 
 ## 2026-11-03/04: IC-9700 and ID-52 PLUS on simplex (KK4ODA)
 
@@ -102,3 +102,29 @@ Since 0.3.2, DV slow data is written in pieces of at most 180 bytes of whole fra
 - **Gateway CQ:** UR is a routing command ("/PP5DSTC", "/W4DOC C") with R2 on the gateway: blocked both times.
 
 While sending was allowed, a change on the radio took up to 60 s to be noticed (the regular re-read), because with CI-V Transceive off the radio announces nothing. Since 0.3.7, a repeater port with CI-V re-reads the route before its first transmission after 20 s of quiet (not between the overs of one transfer), and holds the message if the route has changed.
+
+## 2026-12-02/03: on air through WX4GPB C (0.3.7)
+
+Procedure: [repeater-tests.md](repeater-tests.md). WX4GPB C (2 m, Stone Mountain), unlinked, with the trustee's permission. IC-9700 at home (CI-V, roof antenna); ID-52 PLUS first a few metres away on a J-pole in the front yard, then about a mile away on a mag mount at 5 W. Both radios in DR mode, Local CQ.
+
+| Test | Result |
+|---|---|
+| R1, access check | WX4GPB C answers every over with a reply header: caller WX4GPB C, to KK4ODA, flag "UR?" (the IC-9700 shows "UR?: WX4GPB C"), no text. 1 of 4 checks counted it; two engine bugs hid the rest (fixed in 0.3.8). |
+| R1, chat at home | Failed both ways: bit errors (below). |
+| R2, route check | **Passed.** Use Reflector (R2 WX4GPB G) held a chat for 72 s and again for 70 s with no transmission; back on Local CQ it went out 1.3–5 s later. The once-a-minute re-read caught the second change before the chat was queued, so the pre-send re-read didn't decide that case; in R1 it read the route before each of four transmissions in about 0.05 s. |
+| Forest, IC-9700 → ID-52 PLUS | **Passed.** The chat arrived intact. |
+| Forest, ID-52 PLUS → IC-9700 | Failed: both frames arrived with bit errors. |
+
+**Bit errors, not lost frames.** Every over arrived at about its full length, with single bits flipped and the odd byte dropped: `[SOB]` as `[sOB]`, `[EOB]` as `[EMB]`, `KK4ODA` as `KI4DA`. That is roughly 1 bad bit in 100–200. D-STAR voice corrects that and sounds clean; slow data has no error correction, so one bad bit fails the frame's checksum and the frame is dropped.
+- **At home** the cause was desense: the receiving radio listens to the repeater output while the sending radio, a few metres away, transmits on the input 600 kHz below. The IC-9700 received only garbage from the ID-52 PLUS; the ID-52 PLUS received the IC-9700's frames with 1–5 errors each.
+- **From the forest** the IC-9700 (85 W, X50) reached the ID-52 PLUS cleanly. The ID-52 PLUS (5 W, mag mount) did not reach the IC-9700 cleanly, and the errors were already on the repeater's output: about 1.2 s after each over the ID-52 PLUS heard the repeater still relaying it, and that echo had the same `[EMB]` as the copy at home. The uplink into the repeater was marginal.
+
+**The IC-9700 holds XOFF long after hand-off through the repeater.** It accepted the burst within 0.01–1.1 s in three cases and after 4.5–29 s in five (simplex: within about 2 s). Against the ID-52 PLUS's reception times (clocks synced, about ±0.5 s), it keyed up about 1.4 s after hand-off for the forest chat, which it accepted only at 4.7 s, and about 3.9 and 7.4 s after hand-off for R1 checks 4 and 3 (accepted at 4.5 and 9.8 s). So part of the wait is the radio holding XOFF after its over, and part is a delay before key-up. CI-V showed nothing on the channel meanwhile. Not yet explained.
+
+**Fixed in 0.3.8:**
+- **Access check, repeated answers.** The engine dropped a received header identical to the previous one, so the repeater's second and later "UR?" replies didn't count. The repeat filter now resets with each of our transmissions.
+- **Access check, late writes.** The 6 s answer window started at the estimated end of the over, so a check the radio took 4.5–10 s late ended before it was on the air. The window now starts when the radio has taken the whole burst.
+- **Access check, call sign with SSID.** The repeater answers the radio's MY call (KK4ODA); a station named KK4ODA-1 now matches it too.
+- **TX timing during long writes.** CI-V stays quiet while the radio takes a burst (bench Test 5b), so a radio that keyed during that time showed no key-up or air time. While a test is recording, the TX state (`1C 00`, nothing else) is now read twice a second during the write, and watched up to 40 s after hand-off.
+
+**Next:** a mode that tolerates a marginal path (error-correcting, acknowledged frames between Aether DV stations, with a D-RATS-compatible setting), then R1, R3 and R4 again with the ID-52 PLUS where it has a clear path to the repeater.

@@ -725,6 +725,61 @@ async fn radio_test_session_writes_one_bundle_with_a_summary() {
     .is_err());
 }
 
+/// An Icom controller answers every over with the same "UR?" header and
+/// no text (WX4GPB C, on-air test R1). Each check must count its answer,
+/// also when the radio takes the data seconds after hand-off.
+#[tokio::test(flavor = "multi_thread")]
+async fn access_check_counts_identical_icom_replies_and_late_writes() {
+    let r = radio("CQCQCQ", "W4DOC  B", "");
+    let mut b = bench(REPEATER, Some(r.clone())).await;
+    wait_for(&mut b.ev, "route open", |e| {
+        e.topic == "port.route" && e.data["route"]["gate"] == "open"
+    })
+    .await;
+    let reply = || {
+        let mut calls = vec![0x00, 0x02];
+        calls.extend_from_slice(b"W4DOC  B    KK4ODA  W4DOC  BW4DOC  B");
+        calls
+    };
+    for (round, late) in [(1, false), (2, false), (3, true)] {
+        if late {
+            b.data.writer.write_all(&[0x13]).unwrap(); // XOFF
+        }
+        ask(&b.h, |reply| {
+            Cmd::Route(RouteCmd::AccessCheck { port: "rf".into() }, reply)
+        })
+        .await
+        .unwrap();
+        if late {
+            // Longer than the over estimate plus the 6 s answer window.
+            tokio::time::sleep(Duration::from_millis(9_000)).await;
+            b.data.writer.write_all(&[0x11]).unwrap(); // XON
+        }
+        let t0 = Instant::now();
+        while b.data.sent().len() < round {
+            assert!(
+                t0.elapsed() < Duration::from_secs(20),
+                "round {round}: no check frame"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        {
+            let mut st = r.lock().unwrap();
+            st.rx_calls = Some(reply());
+            st.status = 0x10;
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        r.lock().unwrap().status = 0;
+        let e = wait_for(&mut b.ev, "check result", |e| e.topic == "port.accessCheck").await;
+        assert_eq!(
+            e.data["result"]["ok"], true,
+            "round {round}: {}",
+            e.data["result"]
+        );
+    }
+}
+
 /// Icom radios send XOFF/XON around larger blocks (bench Test 5). The
 /// engine stops writing on XOFF and doesn't treat the two bytes as data.
 #[tokio::test(flavor = "multi_thread")]
