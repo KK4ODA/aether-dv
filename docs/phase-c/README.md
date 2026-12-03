@@ -95,7 +95,7 @@ Add a `[port.route]` section to a radio port (see the examples and `docs/10-repe
   - `aetherdv-cli pause IC-9700 30` pauses sending for a net.
 - **Access check.** `aetherdv-cli repeater-check IC-9700` reports the repeater's acknowledgement, BER and link (CI-V needed).
 
-Validation level: **Simulated** (simulated IC-9700 and a simulated repeater). The bench and on-air tests in `docs/10` §7 come next.
+Validation level: **Simulated** (simulated IC-9700 and a simulated repeater). The on-air tests are in [`docs/repeater-tests.md`](../repeater-tests.md).
 
 ## Running a radio test and sending the results
 

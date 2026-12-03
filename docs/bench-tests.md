@@ -2,6 +2,8 @@
 
 For Aether DV **0.2.1 or later**. Five tests, about 1½–2 hours in all.
 
+For tests through a repeater, see [repeater-tests.md](repeater-tests.md).
+
 Each test is recorded with **Diagnostics → Radio test** and ends with a summary you paste into the chat. Tests 1 and 2 matter most; if time is short, do those.
 
 What the tests answer (IDs from `docs/10` §7):
