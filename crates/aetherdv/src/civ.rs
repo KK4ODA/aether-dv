@@ -16,7 +16,9 @@
 //! With a capture running on the port, every CI-V frame is recorded
 //! (repeated identical polls once per change), and after each burst the
 //! radio's TX/RX state (`1C 00`) is read ten times a second so key-up delay
-//! and real air time can be measured (docs/10 §7).
+//! and real air time can be measured (docs/10 §7). While the radio is still
+//! taking the burst, only `1C 00` is read, twice a second: on a repeater the
+//! IC-9700 can key up and finish before it takes the rest (on-air test R1).
 
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
@@ -100,6 +102,11 @@ const ROUTE_EVERY: Duration = Duration::from_secs(60);
 /// right resumes sending within seconds.
 const ROUTE_EVERY_HELD: Duration = Duration::from_secs(10);
 const TX_POLL_EVERY: Duration = Duration::from_millis(100);
+
+/// TX/RX state reads while a burst is still being written (captures only).
+/// Far lighter than the 14 reads a second that slowed the IC-9700 in bench
+/// Test 5b.
+const TX_POLL_QUIET: Duration = Duration::from_millis(500);
 /// Polls whose unchanged answers are not recorded again.
 const QUIET_POLLS: [&[u8]; 3] = [dstar::RX_STATUS_READ, dstar::SQUELCH, dstar::TX_STATE];
 
@@ -244,6 +251,8 @@ struct State {
     tx_state: Option<bool>,
     tx_on: Option<bool>,
     tx_watch_until: Option<Instant>,
+    /// Last TX/RX read during a write.
+    last_tx_quiet: Option<Instant>,
     /// No polling until then (a burst is being written).
     quiet_until: Option<Instant>,
     last_busy: Option<Busy>,
@@ -253,6 +262,30 @@ struct State {
     /// Read RX call signs/message this long after the channel changes.
     rx_due: Option<Instant>,
     timeouts: u32,
+}
+
+/// Read the radio's TX/RX state once and record a change.
+fn read_tx_state(r: &mut Radio, st: &mut State) -> Result<(), String> {
+    match r.read(dstar::TX_STATE)? {
+        Answer::Reply(Reply::Data(d)) => match dstar::parse_tx_state(&d) {
+            Some(on) => {
+                st.tx_state = Some(true);
+                if st.tx_on != Some(on) {
+                    // The over ended: stop polling (less CI-V traffic).
+                    if st.tx_on == Some(true) && !on {
+                        st.tx_watch_until = None;
+                    }
+                    st.tx_on = Some(on);
+                    r.tap
+                        .event("tx", serde_json::json!({ "on": on, "via": "civ" }));
+                }
+            }
+            None => st.tx_state = Some(false),
+        },
+        Answer::Reply(_) => st.tx_state = Some(false),
+        Answer::Timeout => {}
+    }
+    Ok(())
 }
 
 fn run(
@@ -306,6 +339,7 @@ fn run(
             tx_state: unknown,
             tx_on: None,
             tx_watch_until: None,
+            last_tx_quiet: None,
             quiet_until: None,
             last_busy: None,
             last_route: None,
@@ -393,6 +427,18 @@ fn session(
         // Quiet while our data goes to the radio: answer requests and read
         // what the radio pushes, but don't poll.
         if st.quiet_until.is_some_and(|u| Instant::now() < u) {
+            let watching = st.tx_watch_until.is_some_and(|u| Instant::now() < u);
+            if watching
+                && st.tx_state != Some(false)
+                && st
+                    .last_tx_quiet
+                    .map_or(true, |t| t.elapsed() >= TX_POLL_QUIET)
+            {
+                st.last_tx_quiet = Some(Instant::now());
+                if let Err(e) = read_tx_state(r, st) {
+                    return Some(e);
+                }
+            }
             match rx.recv_timeout(POLL_EVERY) {
                 Ok(req) => {
                     if let Err(e) = handle(p, r, st, req, send) {
@@ -486,25 +532,8 @@ fn session(
         // TX/RX state while one of our bursts may be on the air.
         let watching = st.tx_watch_until.is_some_and(|u| Instant::now() < u);
         if watching && st.tx_state != Some(false) {
-            match r.read(dstar::TX_STATE) {
-                Ok(Answer::Reply(Reply::Data(d))) => match dstar::parse_tx_state(&d) {
-                    Some(on) => {
-                        st.tx_state = Some(true);
-                        if st.tx_on != Some(on) {
-                            // The over ended: stop polling (less CI-V traffic).
-                            if st.tx_on == Some(true) && !on {
-                                st.tx_watch_until = None;
-                            }
-                            st.tx_on = Some(on);
-                            r.tap
-                                .event("tx", serde_json::json!({ "on": on, "via": "civ" }));
-                        }
-                    }
-                    None => st.tx_state = Some(false),
-                },
-                Ok(Answer::Reply(_)) => st.tx_state = Some(false),
-                Ok(Answer::Timeout) => {}
-                Err(e) => return Some(e),
+            if let Err(e) = read_tx_state(r, st) {
+                return Some(e);
             }
         }
         let slow = st.timeouts >= 3;
@@ -649,8 +678,10 @@ fn handle(
             st.quiet_until = on.then(|| Instant::now() + QUIET_MAX);
         }
         CivReq::WatchTx { ms } => {
-            // The IC-9700 can take 6.5 s to key up (bench Test 5b).
-            st.tx_watch_until = Some(Instant::now() + Duration::from_millis(ms + 10_000));
+            // The IC-9700 can take 6.5 s to key up on simplex (bench Test
+            // 5b) and 29 s through a repeater (on-air test R1).
+            st.tx_watch_until = Some(Instant::now() + Duration::from_millis(ms + 40_000));
+            st.last_tx_quiet = None;
         }
         CivReq::SetRoute { calls, reply } => {
             let res = match calls.set_request(p.addr) {

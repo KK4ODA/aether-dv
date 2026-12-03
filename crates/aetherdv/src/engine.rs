@@ -480,6 +480,7 @@ impl Engine {
                 }
                 // The timers held since hand-off restart now, later by the
                 // whole write. Below 250 ms it's just the serial line.
+                self.on_written(&port);
                 let now = self.now();
                 self.xfers.release(&port, xfer::Hold::Write, now);
                 if blocked_ms >= 250 {
