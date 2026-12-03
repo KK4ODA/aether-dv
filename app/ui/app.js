@@ -228,6 +228,7 @@ async function loadAll() {
   ]);
   S.ports = ports;
   restorePieceBytes();
+  restoreLink();
   S.stations = new Map(stations.map((s) => [s.callsign, s]));
   S.transfers = new Map(transfers.map((t) => [t.id, t]));
   S.events = events.reverse();
@@ -1424,6 +1425,7 @@ function renderPort() {
       h('div', { class: 'sheet-actions' },
         paused ? call('ports.resume', null, 'Resume sending') : call('ports.pause', null, 'Pause sending'),
         paused ? null : call('ports.pause', { minutes: 30 }, 'Pause for 30 minutes'))),
+    p.link ? linkSection(p, out) : null,
     p.pieceBytes ? pieceSection(p, out) : null,
     r.via === 'repeater' && r.civRoute ? h('section', {}, h('h3', {}, 'Repeater access'),
       h('p', { class: 'muted' }, 'Sends one short check and reads the repeater’s acknowledgement.'),
@@ -1474,6 +1476,40 @@ async function restorePieceBytes() {
     let want = null;
     try { want = Number(localStorage.getItem(pieceKey(p.id))) || null; } catch { /* none */ }
     if (want && want !== p.pieceBytes) await setPieceBytes(p.id, want).catch(() => {});
+  }
+}
+
+// Error-correcting frames (ADR 0010) get through a marginal path, but only
+// Aether DV reads them. D-RATS compatible mode sends plain D-RATS frames.
+// Both kinds are always received.
+const linkKey = (id) => `aether.link.${id}`;
+
+function linkSection(p, out) {
+  const box = h('input', {
+    type: 'checkbox', role: 'switch', id: 'link-drats', 'aria-describedby': 'link-help',
+    onchange: () => setLink(p.id, box.checked ? 'drats' : 'ecc').catch((e) => { out.textContent = e.message; }),
+  });
+  box.checked = p.link === 'drats';
+  return h('section', {}, h('h3', {}, 'Frame format'),
+    h('label', {}, box, ' D-RATS compatible mode'),
+    h('p', { class: 'muted', id: 'link-help' }, p.link === 'drats'
+      ? 'Sending plain D-RATS frames: any D-RATS station can read them, but one wrong bit loses a frame.'
+      : 'Sending error-corrected frames: they get through a weak or noisy path and take about five times the air time. Only Aether DV stations can read them. Turn on D-RATS compatible mode to reach D-RATS stations.'));
+}
+
+async function setLink(id, mode) {
+  const r = await Engine.call('ports.setLink', { id, mode });
+  const p = S.ports.find((x) => x.id === id);
+  if (p) p.link = r.link;
+  try { localStorage.setItem(linkKey(id), mode); } catch { /* per-computer convenience */ }
+  render();
+}
+
+async function restoreLink() {
+  for (const p of S.ports.filter((x) => x.link)) {
+    let want = null;
+    try { want = localStorage.getItem(linkKey(p.id)); } catch { /* none */ }
+    if ((want === 'ecc' || want === 'drats') && want !== p.link) await setLink(p.id, want).catch(() => {});
   }
 }
 

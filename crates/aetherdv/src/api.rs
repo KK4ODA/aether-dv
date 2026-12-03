@@ -300,6 +300,12 @@ async fn session(
                 (Err(e), _) => Err(e),
                 (_, None) => Err(ApiError::new(E_INVALID, "bytes: a number is required")),
             },
+            "ports.setLink" => match (s(&params, "id"), s(&params, "mode")) {
+                (Ok(port), Ok(mode)) => {
+                    ask(&engine, |reply| Cmd::SetLink { port, mode, reply }).await
+                }
+                (Err(e), _) | (_, Err(e)) => Err(e),
+            },
             "chat.cancel" => match (
                 s(&params, "portId"),
                 params.get("id").and_then(Value::as_i64),
