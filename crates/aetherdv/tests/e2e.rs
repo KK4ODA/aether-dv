@@ -484,44 +484,67 @@ mod serial {
         .await;
         assert_eq!(got.data["body"], "QRV on the net");
 
-        // We send; after the hold-off (1 s after RX) the radio receives a valid frame.
-        ask(&h, |reply| Cmd::ChatSend {
-            port: "rf".into(),
-            dst: "W4DRS".into(),
-            body: "roger".into(),
-            reply,
-        })
-        .await
-        .unwrap();
-        let bytes = tokio::task::spawn_blocking(move || {
-            let mut d = Deframer::default();
-            let mut buf = [0u8; 512];
-            let mut events = Vec::new();
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            while std::time::Instant::now() < deadline {
-                let n = radio.read(&mut buf).unwrap();
-                d.feed(&buf[..n], &mut events);
-                if let Some(Event::Frame { frame, .. }) =
-                    events.iter().find(|e| matches!(e, Event::Frame { .. }))
-                {
-                    return (frame.clone(), radio);
-                }
+        // We send; after the hold-off (1 s after RX) the radio receives a
+        // valid frame: error-corrected by default, D-RATS once switched.
+        let mut radio = radio;
+        for (body, link) in [("roger", None), ("73", Some("drats"))] {
+            if let Some(mode) = link {
+                let r = ask(&h, |reply| Cmd::SetLink {
+                    port: "rf".into(),
+                    mode: mode.into(),
+                    reply,
+                })
+                .await
+                .unwrap();
+                assert_eq!(r["link"], mode);
             }
-            panic!("no frame reached the radio");
-        })
-        .await
-        .unwrap();
-        let (frame, radio) = bytes;
-        assert_eq!(
-            (
-                frame.session,
-                frame.kind,
-                frame.dst.as_slice(),
-                frame.payload.as_slice()
-            ),
-            (1, 0, b"W4DRS".as_slice(), b"roger".as_slice())
-        );
-        assert!(!frame.compressed, "legacy chat frames are uncompressed");
+            ask(&h, |reply| Cmd::ChatSend {
+                port: "rf".into(),
+                dst: "W4DRS".into(),
+                body: body.into(),
+                reply,
+            })
+            .await
+            .unwrap();
+            let (frame, ecc, back) = tokio::task::spawn_blocking(move || {
+                let mut d = Deframer::default();
+                let mut fec = aether_fec::Decoder::new(&aether_fec::Params::DEFAULT);
+                let mut buf = [0u8; 512];
+                let mut events = Vec::new();
+                let deadline = std::time::Instant::now() + Duration::from_secs(20);
+                while std::time::Instant::now() < deadline {
+                    let n = radio.read(&mut buf).unwrap();
+                    d.feed(&buf[..n], &mut events);
+                    if let Some(Event::Frame { frame, .. }) =
+                        events.iter().find(|e| matches!(e, Event::Frame { .. }))
+                    {
+                        return (frame.clone(), false, radio);
+                    }
+                    if let Some(raw) = fec.feed(&buf[..n], 0).pop() {
+                        return (Frame::decode(&raw).unwrap(), true, radio);
+                    }
+                }
+                panic!("no frame reached the radio");
+            })
+            .await
+            .unwrap();
+            radio = back;
+            assert_eq!(
+                ecc,
+                link.is_none(),
+                "{body}: error-corrected only by default"
+            );
+            assert_eq!(
+                (
+                    frame.session,
+                    frame.kind,
+                    frame.dst.as_slice(),
+                    frame.payload.as_slice()
+                ),
+                (1, 0, b"W4DRS".as_slice(), body.as_bytes())
+            );
+            assert!(!frame.compressed, "legacy chat frames are uncompressed");
+        }
 
         // Unplug: the radio side disappears; the port reports lost.
         drop(radio);

@@ -259,6 +259,26 @@ pub fn report(header: &Value, records: &[Record]) -> String {
         count(&|r| matches!(r, Record::Civ { .. })),
         count(&|r| matches!(r, Record::Event { .. }))
     );
+    // Error-corrected frames (ADR 0010); the decoder's counts are running
+    // totals, so the last event has them all (per connection).
+    let ecc: Vec<&Value> = records
+        .iter()
+        .filter_map(|r| match r {
+            Record::Event { kind, data, .. } if kind == "ecc_frame" => Some(data),
+            _ => None,
+        })
+        .collect();
+    if let Some(last) = ecc.last() {
+        let _ = writeln!(
+            o,
+            "Error-corrected frames received: {} ({} packets: {} corrected, {} restored after dropped bytes; {} frames rebuilt with parity packets)",
+            ecc.len(),
+            last["packets"],
+            last["corrected"],
+            last["restored"],
+            last["withParity"]
+        );
+    }
     // Received data, grouped into bursts (gaps over a second).
     let mut bursts: Vec<(u64, u64, usize)> = Vec::new(); // (first, last, bytes)
     for r in records {
@@ -438,6 +458,7 @@ pub fn report(header: &Value, records: &[Record]) -> String {
         "channel",
         "flow",
         "write_wait",
+        "link",
     ];
     let mut lines = Vec::new();
     let mut last_route = String::new();

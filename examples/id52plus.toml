@@ -26,6 +26,8 @@ baud = 9600
 profile = "icom-id52plus"
 mode = "slow"
 flow = "xonxoff"        # honour the radio's XOFF/XON (default)
+# link = "drats"        # D-RATS compatible frames; default "ecc" (error-corrected,
+                        # only Aether DV reads them; see docs/adr/0010)
 
 # Optional: CI-V. On the ID-52 PLUS the USB port is either CI-V or DV Data,
 # so CI-V needs the Bluetooth serial port (Serialport Function = CI-V there).

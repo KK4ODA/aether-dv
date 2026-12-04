@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 aether-civ = { path = "../aether-civ" }
 aether-ddt2 = { path = "../aether-ddt2" }
+aether-fec = { path = "../aether-fec" }
 aether-forms = { path = "../aether-forms" }
 aether-geo = { path = "../aether-geo" }
 aether-link = { path = "../aether-link" }

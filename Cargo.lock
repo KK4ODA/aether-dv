@@ -32,6 +32,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "aether-fec"
+version = "0.3.7"
+
+[[package]]
 name = "aether-forms"
 version = "0.3.7"
 dependencies = [
@@ -78,6 +82,7 @@ version = "0.3.7"
 dependencies = [
  "aether-civ",
  "aether-ddt2",
+ "aether-fec",
  "aether-forms",
  "aether-geo",
  "aether-link",

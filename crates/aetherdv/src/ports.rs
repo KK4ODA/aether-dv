@@ -45,6 +45,86 @@ pub enum PortCmd {
     /// Most bytes written per over (DV slow data); takes effect from the
     /// next burst.
     PieceBytes(usize),
+    /// How frames go on the air from the next `Send` (radio ports).
+    Link(LinkMode),
+}
+
+/// How a radio port puts frames on the air. Received frames are decoded
+/// in both forms whatever the setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkMode {
+    /// Error-correcting packets (`aether-fec`, ADR 0010): frames survive
+    /// bit errors and dropped slow-data blocks, at about five times the
+    /// air time. Only Aether DV decodes them (not 0.3.7 or earlier).
+    Ecc,
+    /// D-RATS envelopes as they are, readable by any D-RATS station.
+    Drats,
+}
+
+impl LinkMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LinkMode::Ecc => "ecc",
+            LinkMode::Drats => "drats",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<LinkMode> {
+        match s {
+            "ecc" => Some(LinkMode::Ecc),
+            "drats" => Some(LinkMode::Drats),
+            _ => None,
+        }
+    }
+}
+
+/// Re-encode one D-RATS envelope as error-correcting packets, grouped into
+/// items of whole packets of at most `cap` bytes (one radio piece each).
+/// `None` if `wire` isn't one envelope or its frame is too big.
+pub fn ecc_items(wire: &[u8], cap: Option<usize>) -> Option<Vec<Vec<u8>>> {
+    let body = wire
+        .strip_prefix(&aether_ddt2::envelope::SOB[..])?
+        .strip_suffix(&aether_ddt2::envelope::EOB[..])?;
+    let raw = aether_ddt2::yenc::decode(body).ok()?;
+    let p = aether_fec::Params::DEFAULT;
+    if raw.len() > aether_fec::max_frame(&p) {
+        return None;
+    }
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    for pkt in aether_fec::encode_packets(&raw, &p) {
+        match out.last_mut() {
+            Some(last) if cap.map_or(true, |c| last.len() + pkt.len() <= c) => last.extend(pkt),
+            _ => out.push(pkt),
+        }
+    }
+    Some(out)
+}
+
+/// Frames the error-correcting decoder completed, as port events.
+fn deliver_ecc(
+    port: &str,
+    d: &aether_fec::Decoder,
+    frames: Vec<Vec<u8>>,
+    tap: &Tap,
+    out: &mut Vec<PortEvt>,
+) {
+    for raw in frames {
+        let s = d.stats;
+        tap.event(
+            "ecc_frame",
+            serde_json::json!({
+                "bytes": raw.len(), "packets": s.packets, "corrected": s.corrected,
+                "restored": s.restored, "frames": s.frames, "withParity": s.rebuilt_with_parity,
+            }),
+        );
+        match Frame::decode(&raw) {
+            Ok(frame) => out.push(PortEvt::Frame {
+                port: port.into(),
+                frame,
+            }),
+            Err(e) => tap.note(&format!("error-corrected frame did not parse: {e}")),
+        }
+    }
 }
 
 /// What a radio port's scheduler is doing (sent when it changes).
@@ -407,6 +487,8 @@ pub struct SerialParams {
     /// Transceive off the radio announces no change, and the regular
     /// re-read is a minute apart (bench Test 3).
     pub preflight: bool,
+    /// How frames go on the air at start (`PortCmd::Link` changes it).
+    pub link: LinkMode,
 }
 
 /// Quiet time after which a repeater port re-reads the route before sending.
@@ -475,22 +557,14 @@ const FRAME_CHUNK: usize = 32;
 /// Margin after a piece's estimated air time before the next piece.
 const PIECE_GAP_MS: u64 = 400;
 
-/// Split a burst of enveloped frames (each ends with `[EOB]`) into
-/// contiguous pieces of whole frames, at most `cap` bytes each where a
-/// frame allows it.
-fn radio_pieces(b: &[u8], cap: usize) -> Vec<&[u8]> {
-    const EOB: &[u8] = b"[EOB]";
-    let mut ends = Vec::new();
-    let mut i = 0;
-    while let Some(p) = b[i..].windows(EOB.len()).position(|w| w == EOB) {
-        i += p + EOB.len();
-        ends.push(i);
-    }
-    if ends.last() != Some(&b.len()) {
-        ends.push(b.len());
-    }
+/// Split a burst into contiguous pieces of whole items (`ends`: where
+/// each item ends), at most `cap` bytes each where an item allows it.
+fn radio_pieces<'a>(b: &'a [u8], ends: &[usize], cap: usize) -> Vec<&'a [u8]> {
     let (mut out, mut start, mut prev) = (Vec::new(), 0, 0);
-    for end in ends {
+    for &end in ends
+        .iter()
+        .chain((ends.last() != Some(&b.len())).then_some(&b.len()))
+    {
         if end - start > cap && prev > start {
             out.push(&b[start..prev]);
             start = prev;
@@ -520,7 +594,10 @@ impl Persist {
     /// Apply a non-send command. Returns true if the profile must change.
     fn apply(&mut self, c: &PortCmd, now: u64, sched: Option<&mut Scheduler>, tap: &Tap) -> bool {
         match c {
-            PortCmd::Send { .. } | PortCmd::Withdraw { .. } | PortCmd::PieceBytes(_) => {}
+            PortCmd::Send { .. }
+            | PortCmd::Withdraw { .. }
+            | PortCmd::PieceBytes(_)
+            | PortCmd::Link(_) => {}
             PortCmd::Channel { source, busy } => tap.event(
                 "channel",
                 serde_json::json!({ "source": source.as_str(), "busy": busy.map(Busy::as_str) }),
@@ -534,7 +611,10 @@ impl Persist {
             PortCmd::Resume => tap.event("resume", serde_json::json!({})),
         }
         match c {
-            PortCmd::Send { .. } | PortCmd::Withdraw { .. } | PortCmd::PieceBytes(_) => false,
+            PortCmd::Send { .. }
+            | PortCmd::Withdraw { .. }
+            | PortCmd::PieceBytes(_)
+            | PortCmd::Link(_) => false,
             PortCmd::Channel { source, busy } => {
                 if let Some(agg) = self.sense.report(*source, *busy) {
                     if let Some(s) = sched {
@@ -662,7 +742,10 @@ pub async fn run_serial(
     };
     let make_profile =
         |sense: &ChannelSense| profile_for(&p.mode, p.preset, sense.senses_voice(), &p.tuning);
+    let mut link = p.link;
     let mut next_item = 1u64;
+    // Scheduler item -> engine token. An error-corrected frame is several
+    // items with one token: it is transmitted when its last item is.
     let mut tokens: std::collections::HashMap<u64, i64> = std::collections::HashMap::new();
     let mut last_report: Option<SchedReport> = None;
     loop {
@@ -707,6 +790,7 @@ pub async fn run_serial(
                         PortCmd::PieceBytes(n) => {
                             piece_bytes.store(n, std::sync::atomic::Ordering::Relaxed);
                         }
+                        PortCmd::Link(m) => link = m,
                         other => {
                             persist.apply(&other, now(), None, &p.tap);
                         }
@@ -724,7 +808,7 @@ pub async fn run_serial(
             })
             .await;
         let (io_tx, mut io_rx) = mpsc::channel::<Io>(256);
-        let (wr_tx, wr_rx) = std::sync::mpsc::channel::<(Vec<u64>, Vec<u8>)>();
+        let (wr_tx, wr_rx) = std::sync::mpsc::channel::<(Vec<u64>, Vec<u8>, Vec<usize>)>();
         let mut reader = match port.try_clone() {
             Ok(r) => r,
             Err(e) => {
@@ -792,16 +876,16 @@ pub async fn run_serial(
                     std::thread::sleep(Duration::from_millis(5));
                 }
             };
-            while let Ok((ids, bytes)) = wr_rx.recv() {
+            while let Ok((ids, bytes, ends)) = wr_rx.recv() {
                 let piece_cap = Some(piece_shared.load(SeqCst)).filter(|&n| n > 0);
                 // The radio holds one over's worth: write the burst in
-                // frame-aligned pieces of at most `piece_cap` bytes, each
+                // item-aligned pieces of at most `piece_cap` bytes, each
                 // in one go, and let each go on the air before the next
                 // (bench large-file test: a 1260-byte write lost all but
                 // ~260 bytes). A single frame larger than the cap goes in
                 // small XOFF-checked chunks: split overs, but nothing lost.
                 let pieces = match piece_cap {
-                    Some(cap) if bytes.len() > cap => radio_pieces(&bytes, cap),
+                    Some(cap) if bytes.len() > cap => radio_pieces(&bytes, &ends, cap),
                     _ => vec![&bytes[..]],
                 };
                 let mut last = 0;
@@ -834,9 +918,20 @@ pub async fn run_serial(
         );
         persist.restore(&mut sched, now());
         let mut deframer = Deframer::default();
+        let mut ecc = aether_fec::Decoder::new(&aether_fec::Params::DEFAULT);
         // When each burst still being written was handed to the writer.
         let mut handed_at: std::collections::VecDeque<u64> = Default::default();
         let lost_reason = loop {
+            // The last packet of a transmission is restored after a pause.
+            let late = ecc.tick(now() as i64);
+            if !late.is_empty() {
+                let mut out = Vec::new();
+                deliver_ecc(&p.name, &ecc, late, &p.tap, &mut out);
+                sched.on_frame(now());
+                if !emit(&evt, out).await {
+                    return;
+                }
+            }
             if p.preflight
                 && !persist.route_hold
                 && handed_at.is_empty()
@@ -854,6 +949,14 @@ pub async fn run_serial(
             }
             if let Some(burst) = sched.poll(now()) {
                 let ids = burst.items.iter().map(|i| i.id).collect();
+                let ends: Vec<usize> = burst
+                    .items
+                    .iter()
+                    .scan(0, |end, i| {
+                        *end += i.bytes.len();
+                        Some(*end)
+                    })
+                    .collect();
                 let (bytes, air_ms) =
                     (burst.bytes.len(), sched.profile().air_ms(burst.bytes.len()));
                 p.tap.event(
@@ -861,13 +964,13 @@ pub async fn run_serial(
                     serde_json::json!({
                         "bytes": bytes, "frames": burst.items.len(), "airEstMs": air_ms,
                         "keyupEstMs": sched.profile().keyup_ms,
-                        "pieces": cap_of(&piece_bytes).map_or(1, |c| if bytes > c { radio_pieces(&burst.bytes, c).len() } else { 1 }),
+                        "pieces": cap_of(&piece_bytes).map_or(1, |c| if bytes > c { radio_pieces(&burst.bytes, &ends, c).len() } else { 1 }),
                     }),
                 );
                 p.tap.tx(&burst.bytes);
                 handed_at.push_back(now());
                 persist.fresh_until = persist.fresh_until.max(now() + PREFLIGHT_QUIET_MS);
-                if wr_tx.send((ids, burst.bytes)).is_err() {
+                if wr_tx.send((ids, burst.bytes, ends)).is_err() {
                     break "writer stopped".to_string();
                 }
                 let _ = evt
@@ -928,6 +1031,8 @@ pub async fn run_serial(
                         sched.on_rx(t);
                         let mut out = Vec::new();
                         deliver(&p.name, &mut deframer, &b, &mut out);
+                        let fixed = ecc.feed(&b, t as i64);
+                        deliver_ecc(&p.name, &ecc, fixed, &p.tap, &mut out);
                         if out.iter().any(|e| matches!(e, PortEvt::Frame { .. })) {
                             sched.on_frame(t);
                         }
@@ -959,7 +1064,8 @@ pub async fn run_serial(
                         sched.on_port_accepted_tail(now(), len);
                         let air = Duration::from_millis(sched.profile().air_ms(len));
                         for id in ids {
-                            if let Some(t) = tokens.remove(&id) {
+                            let Some(t) = tokens.remove(&id) else { continue };
+                            if !tokens.values().any(|&v| v == t) {
                                 let (evt, name) = (evt.clone(), p.name.clone());
                                 tokio::spawn(async move {
                                     tokio::time::sleep(air).await;
@@ -972,19 +1078,34 @@ pub async fn run_serial(
                 c = cmd.recv() => match c {
                     None => return,
                     Some(PortCmd::Send { bytes, priority, token }) => {
-                        let id = next_item;
-                        next_item += 1;
-                        if let Some(t) = token { tokens.insert(id, t); }
-                        sched.enqueue(priority, Item { id, bytes });
+                        let items = match link {
+                            LinkMode::Ecc => ecc_items(&bytes, cap_of(&piece_bytes)).unwrap_or_else(|| {
+                                p.tap.note("frame sent as D-RATS: not one envelope, or too big to error-correct");
+                                vec![bytes]
+                            }),
+                            LinkMode::Drats => vec![bytes],
+                        };
+                        for bytes in items {
+                            let id = next_item;
+                            next_item += 1;
+                            if let Some(t) = token { tokens.insert(id, t); }
+                            sched.enqueue(priority, Item { id, bytes });
+                        }
+                    }
+                    Some(PortCmd::Link(m)) => {
+                        link = m;
+                        p.tap.event("link", serde_json::json!({ "mode": m.as_str() }));
                     }
                     Some(PortCmd::PieceBytes(n)) => {
                         piece_bytes.store(n, std::sync::atomic::Ordering::Relaxed);
                         p.tap.event("piece_bytes", serde_json::json!({ "bytes": n }));
                     }
                     Some(PortCmd::Withdraw { token }) => {
-                        let id = tokens.iter().find(|(_, &t)| t == token).map(|(&id, _)| id);
-                        if let Some(id) = id.filter(|&id| sched.withdraw(id)) {
-                            tokens.remove(&id);
+                        let ids: Vec<u64> = tokens.iter().filter(|(_, &t)| t == token).map(|(&id, _)| id).collect();
+                        // `withdraw` on every item: none of the frame may go.
+                        let taken = ids.iter().filter(|&&id| sched.withdraw(id)).count();
+                        if taken > 0 {
+                            tokens.retain(|_, t| *t != token);
                             p.tap.event("withdrawn", serde_json::json!({ "token": token }));
                             let ev = PortEvt::NotTransmitted { port: p.name.clone(), token, reason: "cancelled".into() };
                             if !emit(&evt, vec![ev]).await { return; }
@@ -1008,13 +1129,15 @@ pub async fn run_serial(
             detail: Some(lost_reason),
         }];
         for item in failed {
-            if let Some(t) = tokens.remove(&item.id) {
-                out.push(PortEvt::NotTransmitted {
-                    port: p.name.clone(),
-                    token: t,
-                    reason: "radio disconnected".into(),
-                });
-            }
+            let Some(t) = tokens.remove(&item.id) else {
+                continue;
+            };
+            tokens.retain(|_, v| *v != t);
+            out.push(PortEvt::NotTransmitted {
+                port: p.name.clone(),
+                token: t,
+                reason: "radio disconnected".into(),
+            });
         }
         if !emit(&evt, out).await {
             return;
@@ -1047,6 +1170,39 @@ mod tests {
             .collect()
     }
 
+    /// Where each enveloped frame in `b` ends.
+    fn eob_ends(b: &[u8]) -> Vec<usize> {
+        let mut ends = Vec::new();
+        let mut i = 0;
+        while let Some(p) = b[i..].windows(5).position(|w| w == b"[EOB]") {
+            i += p + 5;
+            ends.push(i);
+        }
+        ends
+    }
+
+    #[test]
+    fn error_corrected_frames_split_between_packets_and_decode() {
+        let w = wire(7, noise(120, 11));
+        let items = ecc_items(&w, Some(SLOW_PIECE_BYTES)).expect("one envelope");
+        assert!(items.len() >= 4, "{} items", items.len());
+        assert!(items.iter().all(|i| i.len() <= SLOW_PIECE_BYTES));
+        // Each item is a whole transmission: the decoder resets between them.
+        let mut d = aether_fec::Decoder::new(&aether_fec::Params::DEFAULT);
+        let mut got = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let t = i as i64 * 5_000;
+            got.extend(d.tick(t));
+            got.extend(d.feed(item, t));
+        }
+        assert_eq!(got.len(), 1);
+        let f = Frame::decode(&got[0]).expect("a DDT2 frame");
+        assert_eq!((f.seq, f.payload.len()), (7, 120));
+        assert_eq!(d.stats.rebuilt_with_parity, 0);
+        // Not an envelope: left alone.
+        assert!(ecc_items(b"hello", Some(180)).is_none());
+    }
+
     #[test]
     fn a_slow_data_block_fits_one_radio_piece() {
         // Compressed file data looks random; check several samples.
@@ -1061,7 +1217,7 @@ mod tests {
         let frames: Vec<Vec<u8>> = (0..4).map(|i| wire(i, noise(120, i as u32 + 7))).collect();
         let reqack = wire(0, vec![1, 2, 3, 4]);
         let burst: Vec<u8> = frames.iter().chain([&reqack]).flatten().copied().collect();
-        let pieces = radio_pieces(&burst, SLOW_PIECE_BYTES);
+        let pieces = radio_pieces(&burst, &eob_ends(&burst), SLOW_PIECE_BYTES);
         assert_eq!(pieces.concat(), burst, "nothing lost or reordered");
         for p in &pieces {
             assert!(p.len() <= SLOW_PIECE_BYTES, "{}", p.len());
@@ -1070,9 +1226,15 @@ mod tests {
         assert!(pieces.len() >= 4, "{} pieces", pieces.len());
         // Small bursts stay in one piece.
         let small = wire(1, b"hello".to_vec());
-        assert_eq!(radio_pieces(&small, SLOW_PIECE_BYTES), vec![&small[..]]);
+        assert_eq!(
+            radio_pieces(&small, &eob_ends(&small), SLOW_PIECE_BYTES),
+            vec![&small[..]]
+        );
         // A frame bigger than the cap is kept whole (written in chunks).
         let big = wire(1, noise(400, 3));
-        assert_eq!(radio_pieces(&big, SLOW_PIECE_BYTES), vec![&big[..]]);
+        assert_eq!(
+            radio_pieces(&big, &eob_ends(&big), SLOW_PIECE_BYTES),
+            vec![&big[..]]
+        );
     }
 }

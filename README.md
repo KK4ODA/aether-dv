@@ -99,6 +99,7 @@ Passing through a virtual serial port is never described as RF-tested.
 
 ```
 crates/aether-ddt2    D-RATS DDT2 codec (frames, yEnc, envelopes, sessions), golden vectors
+crates/aether-fec     error-correcting frames for radio ports (ADR-0010)
 crates/aether-link    ARQ-1 (legacy-compatible reliability) and the half-duplex channel scheduler
 crates/aether-rfl     ratflector client (sans-I/O)
 crates/aether-rfd     ratflector server (aetherdv-rfd)

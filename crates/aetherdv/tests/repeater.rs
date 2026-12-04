@@ -157,6 +157,9 @@ fn data_side(f: File, radio: Option<Shared>) -> DataSide {
     let (out, mut rd) = (frames.clone(), f.try_clone().unwrap());
     std::thread::spawn(move || {
         let mut d = Deframer::default();
+        // Ports send error-corrected frames by default (ADR 0010).
+        let mut fec = aether_fec::Decoder::new(&aether_fec::Params::DEFAULT);
+        let start = Instant::now();
         let mut buf = [0u8; 1024];
         loop {
             let Ok(n) = rd.read(&mut buf) else { return };
@@ -179,6 +182,10 @@ fn data_side(f: File, radio: Option<Shared>) -> DataSide {
                 if let Event::Frame { frame, .. } = e {
                     out.lock().unwrap().push((Instant::now(), frame));
                 }
+            }
+            for raw in fec.feed(&buf[..n], start.elapsed().as_millis() as i64) {
+                let frame = Frame::decode(&raw).expect("error-corrected DDT2 frame");
+                out.lock().unwrap().push((Instant::now(), frame));
             }
         }
     });
@@ -293,6 +300,24 @@ async fn chat(b: &Bench, body: &str) -> Result<Value, engine::ApiError> {
 
 fn has_text(f: &Frame, text: &str) -> bool {
     f.session == 1 && f.payload == text.as_bytes()
+}
+
+/// Wait until the port has written everything and is idle. An
+/// error-corrected frame decodes before its last piece is on the air, and
+/// the repeater answers only after the whole transmission.
+async fn wait_idle(b: &Bench) {
+    let t0 = Instant::now();
+    loop {
+        let ch = ask(&b.h, Cmd::Ports).await.unwrap()[0]["channel"].clone();
+        if ch["state"] == "idle" && ch["queued"] == 0 {
+            return;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "port never idle: {ch}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 async fn route_state(b: &Bench) -> Value {
@@ -524,6 +549,7 @@ async fn access_check_reports_the_repeater_ack_and_link() {
             f.dst.as_slice() == b"KK4ODA" && f.src.as_slice() == b"KK4ODA"
         })
         .await;
+    wait_idle(&b).await;
     // The repeater acknowledges (MMDVMHost style) and names its link.
     {
         let mut st = r.lock().unwrap();
@@ -763,6 +789,7 @@ async fn access_check_counts_identical_icom_replies_and_late_writes() {
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        wait_idle(&b).await;
         tokio::time::sleep(Duration::from_millis(1_500)).await;
         {
             let mut st = r.lock().unwrap();

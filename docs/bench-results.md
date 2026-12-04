@@ -127,4 +127,4 @@ Procedure: [repeater-tests.md](repeater-tests.md). WX4GPB C (2 m, Stone Mountain
 - **Access check, call sign with SSID.** The repeater answers the radio's MY call (KK4ODA); a station named KK4ODA-1 now matches it too.
 - **TX timing during long writes.** CI-V stays quiet while the radio takes a burst (bench Test 5b), so a radio that keyed during that time showed no key-up or air time. While a test is recording, the TX state (`1C 00`, nothing else) is now read twice a second during the write, and watched up to 40 s after hand-off.
 
-**Next:** a mode that tolerates a marginal path (error-correcting, acknowledged frames between Aether DV stations, with a D-RATS-compatible setting), then R1, R3 and R4 again with the ID-52 PLUS where it has a clear path to the repeater.
+**Next:** error-corrected frames between Aether DV stations, with a D-RATS compatible mode, are in [ADR-0010](adr/0010-error-correcting-link.md) (simulated: 98% of chat lines at 1% bit errors, against none as D-RATS). Repeat R1 from the forest with them, then R1, R3 and R4 with the ID-52 PLUS where it has a clear path to the repeater. Acknowledged chat with resend comes after.

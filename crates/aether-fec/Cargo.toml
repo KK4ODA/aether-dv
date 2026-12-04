@@ -1,0 +1,13 @@
+[package]
+name = "aether-fec"
+description = "Error-correcting envelope for Aether DV frames on D-STAR slow data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

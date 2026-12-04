@@ -303,6 +303,56 @@
       ]
     },
     {
+      "name": "ports.setLink",
+      "summary": "How a radio port sends frames: ecc (error-correcting packets, ADR 0010; only Aether DV decodes them) or drats (D-RATS envelopes, readable by any D-RATS station). Received frames are decoded in both forms either way. Takes effect from the next frame queued; not saved by the engine.",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "mode",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "ecc",
+              "drats"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "link": {
+              "type": "string",
+              "enum": [
+                "ecc",
+                "drats"
+              ]
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "code": 1404,
+          "message": "not found"
+        }
+      ],
+      "tags": [
+        {
+          "name": "ports"
+        }
+      ]
+    },
+    {
       "name": "ports.create",
       "summary": "Create a port (radio or ratflector).",
       "params": [
@@ -2591,6 +2641,18 @@
               "null"
             ],
             "description": "Most bytes per transmission (DV slow data ports)"
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ecc",
+              "drats",
+              null
+            ],
+            "description": "How frames are sent (radio ports): ecc or drats"
           }
         },
         "additionalProperties": false,

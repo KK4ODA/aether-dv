@@ -31,6 +31,7 @@
 //! mode = "slow"                     # slow | fast (radio setting must match)
 //! flow = "xonxoff"                  # xonxoff (default) | none | software, see below
 //! piece_bytes = 180                 # optional; most bytes per over on DV slow data
+//! link = "ecc"                      # ecc (default) | drats, see below
 //!
 //! [port.route]                      # optional; without it the port is direct (simplex)
 //! via = "repeater"                  # direct | repeater
@@ -261,6 +262,12 @@ pub enum PortConfig {
         /// For experiments; too large loses data on these radios.
         #[serde(default)]
         piece_bytes: Option<usize>,
+        /// `ecc` (default): frames go on the air as error-correcting
+        /// packets (ADR 0010), which survive a marginal path but only Aether
+        /// DV decodes. `drats`: D-RATS envelopes, readable by any D-RATS
+        /// station. Both are received either way.
+        #[serde(default = "default_link")]
+        link: String,
         /// Optional CI-V control channel to the same radio (`[port.civ]`).
         civ: Option<CivConfig>,
         /// How this radio reaches other stations (`[port.route]`).
@@ -277,6 +284,9 @@ fn default_baud() -> u32 {
 }
 fn default_mode() -> String {
     "slow".into()
+}
+fn default_link() -> String {
+    "ecc".into()
 }
 fn default_flow() -> String {
     "xonxoff".into()
@@ -368,6 +378,14 @@ impl Config {
                 if !(64..=2048).contains(n) {
                     return Err(ConfigError::Invalid(format!(
                         "port {}: piece_bytes must be 64 to 2048",
+                        p.name()
+                    )));
+                }
+            }
+            if let PortConfig::Serial { link, .. } = p {
+                if crate::ports::LinkMode::parse(link).is_none() {
+                    return Err(ConfigError::Invalid(format!(
+                        "port {}: link must be ecc or drats",
                         p.name()
                     )));
                 }
