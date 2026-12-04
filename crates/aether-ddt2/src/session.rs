@@ -35,6 +35,10 @@ pub mod chat {
     pub const ECHO_REQ: u8 = 3;
     pub const ECHO_RSP: u8 = 4;
     pub const STATUS: u8 = 5;
+    /// Aether DV only (ADR-0011): the addressee's receipt for a chat line,
+    /// `seq` naming the line. Sent only as an error-corrected frame, which
+    /// D-RATS stations can't read, so they never see this type.
+    pub const RECEIPT: u8 = 0x41;
 }
 
 /// Stateful session frame types (`sessions/stateful.py`).

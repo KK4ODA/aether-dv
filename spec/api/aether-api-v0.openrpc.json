@@ -2972,6 +2972,20 @@
               "null"
             ]
           },
+          "receipt": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "delivered",
+              "none"
+            ],
+            "description": "Live receipt state of an outgoing line that asked for one: waiting, delivered, or none (no receipt after the last transmission). Absent when no receipt was asked for."
+          },
+          "sends": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Transmissions so far of a line waiting for a receipt"
+          },
           "pathKind": {
             "$ref": "#/components/schemas/PathKind"
           },

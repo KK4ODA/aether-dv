@@ -26,6 +26,7 @@ mod diag;
 mod messages;
 mod positions;
 mod radio;
+mod receipts;
 mod repeater;
 use crate::capture::Tap;
 pub use diag::DiagCmd;
@@ -282,6 +283,7 @@ fn chat_json(c: &ChatLine) -> Value {
     let mut v = json!({
         "id": c.id, "portId": c.port_id, "direction": if c.direction == Direction::In { "in" } else { "out" },
         "src": c.src, "dst": c.dst, "kind": c.kind, "body": c.body, "at": c.at, "txState": c.tx_state,
+        "receiptAt": c.receipt_at,
     });
     // A raw line that is a valid position report carries it decoded, so a
     // client can show a position instead of the sentence.
@@ -340,6 +342,8 @@ struct Engine {
     own_position: Option<crate::config::PositionConfig>,
     /// A radio test in progress (`diag.testStart`).
     test: Option<diag::TestSession>,
+    /// Chat receipts between Aether DV stations (ADR-0011).
+    receipts: receipts::Receipts,
 }
 
 impl Engine {
@@ -385,6 +389,7 @@ impl Engine {
             bytes,
             priority: prio,
             token,
+            link: None,
         })
         .await
         .map_err(|_| ApiError::new(E_INTERNAL, "port stopped"))
@@ -425,8 +430,16 @@ impl Engine {
                     json!({ "portId": port, "state": state, "detail": detail }),
                 );
             }
-            PortEvt::Frame { port, frame } => {
+            PortEvt::Frame { port, frame, ecc } => {
                 let now = self.now();
+                if !self.receipts_on_frame(&port, &frame, ecc).await {
+                    self.log(
+                        "debug",
+                        Some(&port),
+                        "resent chat line already shown; receipt sent again",
+                    );
+                    return;
+                }
                 let effects = self.station.on_frame(now, &port, &frame);
                 let looped = frame
                     .src
@@ -460,12 +473,27 @@ impl Engine {
                     }
                 }
             }
-            PortEvt::Transmitted { port: _, token } => self.chat_state(token, "transmitted", None),
+            PortEvt::Transmitted { port: _, token } => {
+                self.receipt_on_transmitted(token);
+                self.chat_state(token, "transmitted", None)
+            }
             PortEvt::NotTransmitted {
                 port: _,
                 token,
                 reason,
-            } => self.chat_state(token, "failed", Some(reason)),
+            } => {
+                if self.receipt_on_not_transmitted(token) {
+                    // An earlier copy went out: the line stays transmitted.
+                    self.log(
+                        "warn",
+                        None,
+                        &format!("chat line {token}: resend not transmitted: {reason}"),
+                    );
+                    self.republish_chat(token, None);
+                } else {
+                    self.chat_state(token, "failed", Some(reason))
+                }
+            }
             PortEvt::RadioMode {
                 port,
                 action,
@@ -536,6 +564,7 @@ impl Engine {
                                 bytes,
                                 priority: prio,
                                 token: None,
+                                link: None,
                             })
                             .await;
                     });
@@ -562,6 +591,7 @@ impl Engine {
                     at: unix_ms(),
                     tx_state: None,
                     frame_crc: None,
+                    receipt_at: None,
                 };
                 match self.store.insert_chat(&line) {
                     Ok(id) => {
@@ -881,6 +911,11 @@ impl Engine {
             ),
             None => {}
         }
+        self.republish_chat(id, reason);
+    }
+
+    /// Publish an outgoing chat line again after a change.
+    fn republish_chat(&mut self, id: i64, reason: Option<String>) {
         if let Ok(Some(line)) = self.store.chat_line(id) {
             let mut v = chat_json(&line);
             // Not stored (the schema has no reason column): live clients
@@ -888,12 +923,14 @@ impl Engine {
             if let Some(r) = reason {
                 v["txReason"] = json!(r);
             }
+            self.receipt_fields(id, &mut v);
             self.publish("chat.line", v);
         }
     }
 
     async fn tick(&mut self) {
         self.route_tick().await;
+        self.receipts_tick().await;
         self.access_check_tick();
         let effs = self.xfers.poll(self.now());
         self.apply_xfer(effs).await;
@@ -1119,8 +1156,10 @@ impl Engine {
                 "destination must be CQCQCQ or a callsign of up to 8 characters",
             ));
         }
-        let (frame, enc) = self.station.chat_frame(&dst, &body);
-        let bytes = to_wire(&frame, enc)?;
+        let (mut frame, enc) = self.station.chat_frame(&dst, &body);
+        // Check it encodes before storing the line.
+        to_wire(&frame, enc)?;
+        let receipt = self.wants_receipt(&port, &dst);
         let mut line = ChatLine {
             id: 0,
             port_id: Some(port.clone()),
@@ -1132,20 +1171,30 @@ impl Engine {
             at: unix_ms(),
             tx_state: Some("queued".into()),
             frame_crc: None,
+            receipt_at: None,
         };
         line.id = self
             .store
             .insert_chat(&line)
             .map_err(|e| ApiError::new(E_INTERNAL, e.to_string()))?;
+        if receipt {
+            frame.seq = receipts::seq_for(line.id);
+        }
+        let bytes = to_wire(&frame, enc)?;
+        if receipt {
+            self.expect_receipt(line.id, &port, &line.dst, frame.seq, bytes.clone());
+        }
         let tx = self.ports[&port].tx.clone();
         tx.send(PortCmd::Send {
             bytes,
             priority: Priority::Chat,
             token: Some(line.id),
+            link: None,
         })
         .await
         .map_err(|_| ApiError::new(E_INTERNAL, "port stopped"))?;
-        let v = chat_json(&line);
+        let mut v = chat_json(&line);
+        self.receipt_fields(line.id, &mut v);
         self.publish("chat.line", v.clone());
         Ok(v)
     }
@@ -1375,6 +1424,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         cursor: 0,
         started: Instant::now(),
         rpc_job: 0,
+        receipts: receipts::Receipts::new(cfg.receipt_wait_s),
     };
     engine.check_radio_modes_at_start();
     if cfg.capture {

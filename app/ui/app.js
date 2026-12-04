@@ -654,6 +654,23 @@ function lineState(l) {
           onclick: () => Engine.call('chat.cancel', { portId: l.portId, id: l.id }).catch((e) => alert(e.message)),
         }, 'Cancel')];
     case 'transmitted':
+      // Receipts come only from Aether DV stations with error-corrected
+      // frames (ADR-0011); other chat has no delivery evidence.
+      if (l.receiptAt || l.receipt === 'delivered') {
+        return h('span', { class: 'st ok', title: `${l.dst} confirmed it${l.receiptAt ? ` at ${hms(l.receiptAt)}` : ''}.` }, 'Delivered');
+      }
+      if (l.receipt === 'waiting') {
+        return h('span', {
+          class: 'st pending',
+          title: `Waiting for ${l.dst} to confirm. Without a confirmation it is sent again, up to 4 times in all.`,
+        }, l.sends > 1 ? `Sent ${l.sends} times, waiting` : 'Waiting for receipt');
+      }
+      if (l.receipt === 'none') {
+        return h('span', {
+          class: 'st fail',
+          title: `Sent ${l.sends || 4} times; ${l.dst} never confirmed it. It may still have arrived.`,
+        }, 'No receipt');
+      }
       return h('span', {
         class: 'st unknown',
         title: l.dst === 'CQCQCQ'

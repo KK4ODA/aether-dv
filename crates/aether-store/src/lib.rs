@@ -39,6 +39,8 @@ pub struct ChatLine {
     /// Outgoing only: `queued`, `transmitted`, `failed`. Never "delivered".
     pub tx_state: Option<String>,
     pub frame_crc: Option<i64>,
+    /// When the addressee's receipt arrived (Aether DV peers only).
+    pub receipt_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +99,7 @@ fn chat_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatLine> {
         at: r.get(7)?,
         tx_state: r.get(8)?,
         frame_crc: r.get(9)?,
+        receipt_at: r.get(10)?,
     })
 }
 
@@ -311,9 +314,18 @@ impl Store {
         Ok(())
     }
 
+    /// The addressee confirmed an outgoing line (first receipt wins).
+    pub fn set_chat_receipt(&self, id: i64, at: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chat_lines SET receipt_at=?2 WHERE id=?1 AND direction='out' AND receipt_at IS NULL",
+            params![id, at],
+        )?;
+        Ok(())
+    }
+
     pub fn chat_line(&self, id: i64) -> Result<Option<ChatLine>> {
         let mut st = self.conn.prepare(
-            "SELECT id,port_id,direction,src,dst,kind,body,at,tx_state,frame_crc FROM chat_lines WHERE id=?1",
+            "SELECT id,port_id,direction,src,dst,kind,body,at,tx_state,frame_crc,receipt_at FROM chat_lines WHERE id=?1",
         )?;
         st.query_row(params![id], chat_row).optional()
     }
@@ -326,7 +338,7 @@ impl Store {
         limit: u32,
     ) -> Result<Vec<ChatLine>> {
         let mut st = self.conn.prepare(
-            "SELECT id,port_id,direction,src,dst,kind,body,at,tx_state,frame_crc FROM chat_lines
+            "SELECT id,port_id,direction,src,dst,kind,body,at,tx_state,frame_crc,receipt_at FROM chat_lines
              WHERE (?1 IS NULL OR port_id = ?1) AND (?2 IS NULL OR id < ?2)
              ORDER BY id DESC LIMIT ?3",
         )?;
@@ -728,6 +740,7 @@ mod tests {
             at: 1,
             tx_state: (dir == Direction::Out).then(|| "queued".into()),
             frame_crc: None,
+            receipt_at: None,
         }
     }
 
@@ -764,6 +777,9 @@ mod tests {
             s.set_chat_tx_state(id, "delivered").is_err(),
             "schema forbids 'delivered' chat"
         );
+        s.set_chat_receipt(id, 50).unwrap();
+        s.set_chat_receipt(id, 60).unwrap();
+        assert_eq!(s.chat_line(id).unwrap().unwrap().receipt_at, Some(50));
     }
 
     #[test]
