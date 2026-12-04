@@ -229,6 +229,7 @@ async function loadAll() {
   S.ports = ports;
   restorePieceBytes();
   restoreLink();
+  restoreChatSends();
   S.stations = new Map(stations.map((s) => [s.callsign, s]));
   S.transfers = new Map(transfers.map((t) => [t.id, t]));
   S.events = events.reverse();
@@ -738,16 +739,22 @@ function lineState(l) {
         return h('span', { class: 'st ok', title: `${l.dst} confirmed it${l.receiptAt ? ` at ${hms(l.receiptAt)}` : ''}.` }, 'Delivered');
       }
       if (l.receipt === 'waiting') {
+        const left = (l.maxSends || 1) - (l.sends || 1);
         return h('span', {
           class: 'st pending',
-          title: `Waiting for ${l.dst} to confirm. Without a confirmation it is sent again, up to 4 times in all.`,
+          title: `Waiting for ${l.dst} to confirm.${left > 0 ? ` Without a confirmation it is sent again, up to ${l.maxSends} times in all.` : ''}`,
         }, l.sends > 1 ? `Sent ${l.sends} times, waiting` : 'Waiting for receipt');
       }
       if (l.receipt === 'none') {
-        return h('span', {
+        const n = l.sends || 1;
+        return [h('span', {
           class: 'st fail',
-          title: `Sent ${l.sends || 4} times; ${l.dst} never confirmed it. It may still have arrived.`,
-        }, 'No receipt');
+          title: `Sent ${n === 1 ? 'once' : `${n} times`}; ${l.dst} never confirmed it. It may still have arrived.`,
+        }, 'No receipt'), ' ',
+        h('button', {
+          class: 'btn quiet', type: 'button', title: `Send this message to ${l.dst} once more`,
+          onclick: () => Engine.call('chat.resend', { id: l.id }).catch((e) => alert(e.message)),
+        }, 'Send again')];
       }
       return h('span', {
         class: 'st unknown',
@@ -1521,6 +1528,7 @@ function renderPort() {
         paused ? call('ports.resume', null, 'Resume sending') : call('ports.pause', null, 'Pause sending'),
         paused ? null : call('ports.pause', { minutes: 30 }, 'Pause for 30 minutes'))),
     p.link ? linkSection(p, out) : null,
+    p.chatSends != null ? chatSendsSection(p, out) : null,
     p.pieceBytes ? pieceSection(p, out) : null,
     r.via === 'repeater' && r.civRoute ? h('section', {}, h('h3', {}, 'Repeater access'),
       h('p', { class: 'muted' }, 'Sends one short check and reads the repeater’s acknowledgement.'),
@@ -1605,6 +1613,50 @@ async function restoreLink() {
     let want = null;
     try { want = localStorage.getItem(linkKey(p.id)); } catch { /* none */ }
     if ((want === 'ecc' || want === 'drats') && want !== p.link) await setLink(p.id, want).catch(() => {});
+  }
+}
+
+// Receipts for chat lines to one station (ADR-0011). Each line that asks
+// for one costs the other station a short transmission, so a busy net may
+// want them off. Only error-corrected frames ask; D-RATS chat never does.
+const SENDS_CHOICES = [
+  [0, 'Off'],
+  [1, 'Receipt, 1 send'],
+  [2, 'Receipt, up to 2 sends'],
+  [3, 'Receipt, up to 3 sends'],
+];
+const chatSendsKey = (id) => `aether.chatsends.${id}`;
+
+function chatSendsSection(p, out) {
+  const sel = h('select', {
+    id: 'chat-sends', 'aria-describedby': 'chat-sends-help',
+    onchange: () => setChatSends(p.id, Number(sel.value)).catch((e) => { out.textContent = e.message; }),
+  }, ...SENDS_CHOICES.map(([n, label]) => h('option', { value: n }, label)));
+  sel.value = String(p.chatSends);
+  const help = p.link === 'drats'
+    ? 'D-RATS chat has no receipts. This applies when D-RATS compatible mode is off.'
+    : p.chatSends === 0
+      ? 'Chat lines ask for no receipt and are sent once. Use this on a busy net.'
+      : `A chat line to one station asks for a receipt. Without one it is sent ${p.chatSends === 1 ? 'only once; you can send it again' : `up to ${p.chatSends} times in all`}. Each receipt is a short transmission from the other station.`;
+  return h('section', {}, h('h3', {}, 'Chat delivery check'),
+    h('label', { class: 'muted' }, 'Delivery check ', sel),
+    h('p', { class: 'muted', id: 'chat-sends-help' }, help));
+}
+
+async function setChatSends(id, sends) {
+  const r = await Engine.call('ports.setChatSends', { id, sends });
+  const p = S.ports.find((x) => x.id === id);
+  if (p) p.chatSends = r.chatSends;
+  try { localStorage.setItem(chatSendsKey(id), String(sends)); } catch { /* per-computer convenience */ }
+  render();
+}
+
+async function restoreChatSends() {
+  for (const p of S.ports.filter((x) => x.chatSends != null)) {
+    let want = null;
+    try { want = localStorage.getItem(chatSendsKey(p.id)); } catch { /* none */ }
+    const n = want === null ? NaN : Number(want);
+    if (Number.isInteger(n) && n >= 0 && n <= 3 && n !== p.chatSends) await setChatSends(p.id, n).catch(() => {});
   }
 }
 

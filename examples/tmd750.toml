@@ -31,6 +31,8 @@ mode = "slow"           # also with Data mode on (see above)
 flow = "xonxoff"
 # link = "drats"        # D-RATS compatible frames; default "ecc" (error-corrected,
                         # only Aether DV reads them; see docs/adr/0010)
+# chat_sends = 1        # chat receipts: most sends of a line without one,
+                        # 0 (no receipts) to 3; default 1 (docs/adr/0011)
 
 # No CI-V: Kenwood documents no way to read the route or switch Fast Data.
 # Through a repeater, Aether DV asks you to confirm the route (docs/10).

@@ -306,6 +306,21 @@ async fn session(
                 }
                 (Err(e), _) | (_, Err(e)) => Err(e),
             },
+            "ports.setChatSends" => match (
+                s(&params, "id"),
+                params.get("sends").and_then(Value::as_u64),
+            ) {
+                (Ok(port), Some(n)) if n <= 3 => {
+                    let sends = n as u32;
+                    ask(&engine, |reply| Cmd::SetChatSends { port, sends, reply }).await
+                }
+                (Err(e), _) => Err(e),
+                (_, _) => Err(ApiError::new(E_INVALID, "sends: 0 to 3 is required")),
+            },
+            "chat.resend" => match params.get("id").and_then(Value::as_i64) {
+                Some(id) => ask(&engine, |reply| Cmd::ChatResend { id, reply }).await,
+                None => Err(ApiError::new(E_INVALID, "id: a chat line id is required")),
+            },
             "chat.cancel" => match (
                 s(&params, "portId"),
                 params.get("id").and_then(Value::as_i64),

@@ -33,6 +33,7 @@
 //! flow = "xonxoff"                  # xonxoff (default) | none | software, see below
 //! piece_bytes = 180                 # optional; most bytes per over on DV slow data
 //! link = "ecc"                      # ecc (default) | drats, see below
+//! chat_sends = 1                    # 0 (no receipts) to 3; most sends of a chat line
 //!
 //! [port.route]                      # optional; without it the port is direct (simplex)
 //! via = "repeater"                  # direct | repeater
@@ -273,6 +274,11 @@ pub enum PortConfig {
         /// station. Both are received either way.
         #[serde(default = "default_link")]
         link: String,
+        /// Chat lines to one station on error-corrected frames ask for a
+        /// receipt (ADR-0011). Most transmissions of a line without one:
+        /// 1 (default) to 3. 0 asks for no receipts.
+        #[serde(default = "default_chat_sends")]
+        chat_sends: u32,
         /// Optional CI-V control channel to the same radio (`[port.civ]`).
         civ: Option<CivConfig>,
         /// How this radio reaches other stations (`[port.route]`).
@@ -292,6 +298,9 @@ fn default_mode() -> String {
 }
 fn default_receipt_wait() -> u64 {
     45
+}
+fn default_chat_sends() -> u32 {
+    1
 }
 fn default_link() -> String {
     "ecc".into()
@@ -403,6 +412,14 @@ impl Config {
                     )));
                 }
             }
+            if let PortConfig::Serial { chat_sends, .. } = p {
+                if *chat_sends > crate::engine::MAX_CHAT_SENDS {
+                    return Err(ConfigError::Invalid(format!(
+                        "port {}: chat_sends must be 0 to 3",
+                        p.name()
+                    )));
+                }
+            }
             if let PortConfig::Serial { mode, flow, .. } = p {
                 if mode != "slow" && mode != "fast" {
                     return Err(ConfigError::Invalid(format!(
@@ -486,6 +503,22 @@ mod tests {
         assert!(
             matches!(&c.ports[1], PortConfig::Serial { baud: 9600, mode, .. } if mode == "slow")
         );
+    }
+
+    #[test]
+    fn chat_sends_is_0_to_3_and_defaults_to_1() {
+        let base = "callsign = \"KK4ODA\"\n[[port]]\nkind = \"serial\"\nname = \"r\"\npath = \"/dev/x\"\nprofile = \"icom-id51plus\"\n";
+        let sends = |extra: &str| match Config::parse(&format!("{base}{extra}")) {
+            Ok(c) => match &c.ports[0] {
+                PortConfig::Serial { chat_sends, .. } => Some(*chat_sends),
+                _ => None,
+            },
+            Err(_) => None,
+        };
+        assert_eq!(sends(""), Some(1));
+        assert_eq!(sends("chat_sends = 0\n"), Some(0));
+        assert_eq!(sends("chat_sends = 3\n"), Some(3));
+        assert_eq!(sends("chat_sends = 4\n"), None);
     }
 
     #[test]
