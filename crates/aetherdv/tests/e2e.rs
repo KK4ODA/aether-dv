@@ -330,7 +330,7 @@ mod serial {
                 && e.data["message"]
                     .as_str()
                     .unwrap_or("")
-                    .contains("cannot decode each other")
+                    .contains("radio transmits Fast Data")
         })
         .await;
         assert_eq!(warn.data["level"], "warn");

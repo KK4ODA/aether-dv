@@ -296,7 +296,7 @@
               "Menu 985 DV/DR = the connector you use: USB (Main Unit), USB (Panel) or Bluetooth.",
               "Menu 618 Data Frame Output = All, so received D-STAR data reaches the computer.",
               "Menu 614 Data TX End Timing: not Off. On the TH-D75, Off stops data transmission without any message.",
-              "To transmit, Data mode must be on: press [KEY] to show the digital soft keys, then [F], then [FROM] (DATA icon). Without it the radio takes the data and never keys. Data mode sends Fast Data; an IC-9700 with Fast Data off decoded it, so keep mode = \"slow\" in the port configuration.",
+              "To transmit, Data mode must be on: press [KEY] to show the digital soft keys, then [F], then [FROM] (DATA icon). Without it the radio takes the data and never keys. Data mode sends Fast Data, which an IC-9700 decoded with its own Fast Data off. In the port configuration set mode = \"fast\" and piece_bytes = 180 (the size tested on air).",
               "Set DV mode with your call sign in Menu 610, and GPS Info. in Frame (Menu 630) off."
             ]},
             { "title": "Status", "items": [

@@ -8,7 +8,8 @@
 #   Menu 614 Data TX End Timing = 1    (not Off)
 #   Menu 630 GPS Info. in Frame = Off
 #   Data mode ON ([KEY], [F], [FROM]; DATA icon): without it the radio never sends.
-#   It sends Fast Data, which an IC-9700 with Fast Data off decoded; keep mode = "slow".
+#   Data mode sends Fast Data (an IC-9700 decoded it with its own Fast Data off),
+#   so the port's mode is "fast".
 callsign = "KK4ODA-2"
 db = "aether-tmd750.db"
 capture = true                # record all port traffic (.aecap) for test evidence
@@ -27,7 +28,9 @@ name = "TM-D750"
 path = "/dev/serial/by-id/REPLACE-ME"   # Windows: COMn from Device Manager
 baud = 9600             # ignored over USB; the radio runs at USB speed
 profile = "kenwood-tmd750"   # raises DTR on open (Kenwood radios need it)
-mode = "slow"           # also with Data mode on (see above)
+mode = "fast"           # Data mode sends Fast Data; it receives slow data too
+piece_bytes = 180       # most bytes per over: the size tested on air, until the
+                        # radio's Fast Data limit is measured
 flow = "xonxoff"
 # link = "drats"        # D-RATS compatible frames; default "ecc" (error-corrected,
                         # only Aether DV reads them; see docs/adr/0010)
