@@ -31,7 +31,7 @@
 //! profile = "icom-ic9700"
 //! mode = "slow"                     # slow | fast (radio setting must match)
 //! flow = "xonxoff"                  # xonxoff (default) | none | software, see below
-//! piece_bytes = 180                 # optional; most bytes per over on DV slow data
+//! piece_bytes = 180                 # optional; most bytes per over (slow: default 180; fast: no limit unless set)
 //! link = "ecc"                      # ecc (default) | drats, see below
 //! chat_sends = 1                    # 0 (no receipts) to 3; most sends of a chat line
 //!
@@ -263,9 +263,10 @@ pub enum PortConfig {
         /// DR#253/#262).
         #[serde(default = "default_flow")]
         flow: String,
-        /// Most bytes written for one over on DV slow data (default 180,
-        /// what the IC-9700 and ID-52 PLUS always sent whole on the bench).
-        /// For experiments; too large loses data on these radios.
+        /// Most bytes written for one over. DV slow data: default 180, what
+        /// the IC-9700 and ID-52 PLUS always sent whole on the bench; too
+        /// large loses data on these radios. Fast Data: no limit unless
+        /// set (no radio's Fast Data limit is measured yet).
         #[serde(default)]
         piece_bytes: Option<usize>,
         /// `ecc` (default): frames go on the air as error-correcting

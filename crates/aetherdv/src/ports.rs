@@ -653,6 +653,17 @@ const XOFF: u8 = 0x13;
 /// Most bytes written for one over on DV slow data: 179-byte writes always
 /// went out whole on the IC-9700 and ID-52 PLUS; a 1260-byte one did not.
 pub const SLOW_PIECE_BYTES: usize = 180;
+
+/// Most bytes written for one over: on DV slow data `piece_bytes` or
+/// [`SLOW_PIECE_BYTES`] (what the radios took for one over on the bench);
+/// on Fast Data only if `piece_bytes` is set (no radio's limit is measured).
+pub fn piece_cap(mode: &str, piece_bytes: Option<usize>) -> Option<usize> {
+    if mode == "slow" {
+        Some(piece_bytes.unwrap_or(SLOW_PIECE_BYTES))
+    } else {
+        piece_bytes
+    }
+}
 /// Bytes per write for a frame bigger than the radio's piece size.
 const FRAME_CHUNK: usize = 32;
 /// Margin after a piece's estimated air time before the next piece.
@@ -1365,6 +1376,14 @@ mod tests {
             })
             .collect();
         assert_eq!(kinds, vec![(0x41, 7), (4, 5)]);
+    }
+
+    #[test]
+    fn fast_data_is_cut_in_pieces_only_when_asked() {
+        assert_eq!(piece_cap("slow", None), Some(SLOW_PIECE_BYTES));
+        assert_eq!(piece_cap("slow", Some(220)), Some(220));
+        assert_eq!(piece_cap("fast", None), None);
+        assert_eq!(piece_cap("fast", Some(180)), Some(180));
     }
 
     #[test]

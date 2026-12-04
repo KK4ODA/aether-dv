@@ -85,13 +85,22 @@ impl Engine {
                     "set" => format!("radio set to {word} (confirmed by reading it back)"),
                     _ => format!("radio reports {word}"),
                 };
-                if fast != configured_fast {
+                // The setting changes only how the radio transmits: an
+                // IC-9700 with Fast Data off decoded Fast Data (2026-12-04).
+                if fast && !configured_fast {
                     self.log(
                         "warn",
                         Some(port),
                         &format!(
-                            "{what}, but this port is configured for {} data. Stations in different modes cannot decode each other: change the radio setting or the port's mode.",
-                            if configured_fast { "fast" } else { "slow" }
+                            "{what}, but this port is configured for slow data. The radio transmits Fast Data, which radios without Fast Data can't decode, and Aether DV times its transmissions for slow data. Receiving works either way. Set the port's mode to fast, or turn Fast Data off."
+                        ),
+                    );
+                } else if !fast && configured_fast {
+                    self.log(
+                        "warn",
+                        Some(port),
+                        &format!(
+                            "{what}, but this port is configured for fast data. The radio transmits slow data, at about a quarter of the rate Aether DV plans for, and may drop large transmissions. Receiving works either way. Set the port's mode to slow, or turn Fast Data on."
                         ),
                     );
                 } else {

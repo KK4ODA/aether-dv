@@ -391,7 +391,7 @@ fn main() {
                 args[1],
                 if r["fastData"] == true { "ON" } else { "OFF" },
                 if r["configuredFast"] == true { "fast" } else { "slow" },
-                if r["matches"] == true { "" } else { "  <-- MISMATCH: stations in different modes cannot decode each other" }
+                if r["matches"] == true { "" } else { "  <-- MISMATCH: the radio transmits in the other mode (receiving works either way)" }
             );
         }
         "capture-start" if args.len() == 2 => {

@@ -718,7 +718,7 @@ impl Engine {
                     None => Err(ApiError::new(E_NOT_FOUND, format!("no port {port}"))),
                     Some(p) if p.piece_bytes.is_none() => Err(ApiError::new(
                         E_INVALID,
-                        "only DV slow data radio ports send in pieces",
+                        "only DV slow data ports, and fast ports with piece_bytes set, send in pieces",
                     )),
                     Some(_) if !(64..=2048).contains(&bytes) => {
                         Err(ApiError::new(E_INVALID, "bytes must be 64 to 2048"))
@@ -1269,7 +1269,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         let piece_bytes = match pc {
             PortConfig::Serial {
                 mode, piece_bytes, ..
-            } if mode == "slow" => Some(piece_bytes.unwrap_or(crate::ports::SLOW_PIECE_BYTES)),
+            } => crate::ports::piece_cap(mode, *piece_bytes),
             _ => None,
         };
         let (kind, path_kind, row_kind, profile) = match pc {
@@ -1334,9 +1334,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                     crate::route::Scope::Reflector => PathPreset::Reflector,
                 };
                 let rc = route.clone().unwrap_or_default();
-                // DV slow data: what the radios took for one over on the bench.
-                let piece_cap = (mode == "slow")
-                    .then_some(piece_bytes.unwrap_or(crate::ports::SLOW_PIECE_BYTES));
+                let piece_cap = crate::ports::piece_cap(&mode, piece_bytes);
                 let params = SerialParams {
                     piece_cap,
                     tap: tap.clone(),

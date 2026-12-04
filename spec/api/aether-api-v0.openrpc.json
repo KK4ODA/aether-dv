@@ -664,7 +664,7 @@
             },
             "matches": {
               "type": "boolean",
-              "description": "Radio setting equals the port configuration; false means stations cannot decode each other"
+              "description": "Radio setting equals the port configuration; false means the radio transmits in the other mode (receiving works either way)"
             }
           },
           "additionalProperties": false,
@@ -744,7 +744,7 @@
             },
             "matches": {
               "type": "boolean",
-              "description": "Radio setting equals the port configuration; false means stations cannot decode each other"
+              "description": "Radio setting equals the port configuration; false means the radio transmits in the other mode (receiving works either way)"
             }
           },
           "additionalProperties": false,
