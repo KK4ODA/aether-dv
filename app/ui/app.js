@@ -483,6 +483,39 @@ function connectMessage(bundled) {
   return e;
 }
 
+// Configuration files this computer started the engine with, newest first,
+// so switching radios is a pick from a list (per computer, in localStorage).
+const Recent = {
+  key: 'aether.configs',
+  list() {
+    let l = [];
+    try {
+      const v = JSON.parse(localStorage.getItem(this.key) || '[]');
+      if (Array.isArray(v)) l = v.filter((x) => typeof x === 'string' && x);
+    } catch { /* unreadable or blocked: start empty */ }
+    if (!l.length) {
+      try {
+        const last = localStorage.getItem('aether.config');
+        if (last) l = [last];
+      } catch { /* blocked */ }
+    }
+    return l;
+  },
+  add(path) {
+    const l = [path, ...this.list().filter((x) => x !== path)].slice(0, 8);
+    try { localStorage.setItem(this.key, JSON.stringify(l)); } catch { /* blocked */ }
+  },
+  forget(path) {
+    const l = this.list().filter((x) => x !== path);
+    try { localStorage.setItem(this.key, JSON.stringify(l)); } catch { /* blocked */ }
+  },
+  // "tmd750.toml in C:\AetherTest\id52"
+  label(path) {
+    const i = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+    return i < 0 ? path : `${path.slice(i + 1)} in ${path.slice(0, i) || path.slice(0, 1)}`;
+  },
+};
+
 function renderConnect() {
   $('#strip').replaceChildren(h('li', { class: 'plate-empty' }, 'Not connected to the engine'));
   const tauri = window.__TAURI__ && window.__TAURI__.core;
@@ -510,6 +543,8 @@ function renderConnect() {
       startBtn.textContent = 'Starting…';
       try {
         await tauri.invoke('engine_start', { config: path, api: api.value.trim() || null });
+        Recent.add(path);
+        if (Shell.info) Shell.info.engineStartedHere = true;
         Engine.retry = 1000;
         if (Engine.ws) Engine.ws.close();
         else Engine.connect();
@@ -539,6 +574,7 @@ function renderConnect() {
       h('p', { class: 'error-text', role: 'alert', id: 'cx-error' }, connectMessage(bundled)),
       !tauri ? h('p', {}, 'In a browser preview, pass ?api=ADDRESS&token=TOKEN in the address.') : null,
       bundled ? [
+        recentPicker(config),
         h('label', {}, 'Configuration file', config),
         h('div', {}, startBtn),
         h('p', { class: 'faint' }, 'Or connect to an engine you started yourself:'),
@@ -546,6 +582,31 @@ function renderConnect() {
       tauri ? h('label', {}, 'Token file', tokenFile) : null,
       tauri ? h('label', {}, 'Engine address', api) : null,
       h('div', {}, h('button', { class: bundled ? 'btn' : 'btn primary', type: 'submit' }, 'Connect'))));
+}
+
+// Pick a configuration started before; it fills Configuration file.
+function recentPicker(config) {
+  const list = Recent.list();
+  if (!list.length) return null;
+  const sel = h('select', {
+    class: 'field', id: 'cfgrecent',
+    onchange: () => { config.value = sel.value; },
+  }, ...list.map((p) => h('option', { value: p, selected: p === config.value }, Recent.label(p))));
+  if (!list.includes(config.value)) config.value = list[0];
+  const forget = h('button', {
+    class: 'btn quiet', type: 'button',
+    title: 'Remove the selected file from this list (the file itself stays)',
+    onclick: () => {
+      Recent.forget(sel.value);
+      const rest = Recent.list();
+      config.value = rest[0] || '';
+      const box = $('#cfgrecent-box');
+      if (box) box.replaceWith(recentPicker(config) || h('span', { id: 'cfgrecent-box' }));
+    },
+  }, 'Remove from list');
+  return h('div', { id: 'cfgrecent-box' },
+    h('label', {}, 'Radio configuration', sel),
+    h('div', {}, forget));
 }
 
 // ---------------------------------------------------------------- app shell: version and updates
@@ -579,6 +640,23 @@ const Shell = {
     }
     render();
     if (this.info.updatesConfigured) setTimeout(() => this.check(true), 8000);
+  },
+
+  // Stop the engine this app started, back to the start screen.
+  async stopEngine() {
+    const t = this.tauri();
+    if (!t) return;
+    if (!window.confirm('Stop the engine to start it with another configuration? Nothing is sent or received until an engine runs again.')) return;
+    try {
+      await t.invoke('engine_stop');
+    } catch (e) {
+      window.alert(String(e));
+      return;
+    }
+    this.info.engineStartedHere = false;
+    S.connected = false;
+    if (Engine.ws) Engine.ws.close();
+    render();
   },
 
   async check(quiet) {
@@ -1745,7 +1823,14 @@ function renderDiagnostics(main) {
         ? [' · ', h('button', { class: 'btn quiet', onclick: () => Shell.check(false) }, Shell.state === 'checking' ? 'Checking…' : 'Check for updates'),
           Shell.state === 'none' ? ' You have the latest version.' : '',
           Shell.state === 'error' && !Shell.update ? h('span', { class: 'error-text' }, ` ${Shell.message}`) : '']
-        : ' · this build cannot update itself (no release key)')
+        : ' · this build cannot update itself (no release key)',
+      Shell.info.engineStartedHere
+        ? [' · ', h('button', {
+          class: 'btn quiet',
+          title: 'Stop the engine and choose another radio configuration',
+          onclick: () => Shell.stopEngine(),
+        }, 'Switch configuration…')]
+        : '')
     : null;
   const head = $('#diag-head', view);
   if (!head.contains(document.activeElement)) {

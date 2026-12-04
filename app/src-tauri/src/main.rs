@@ -190,6 +190,18 @@ fn engine_start(
     }
 }
 
+/// Stop the engine this app started, so it can start with another
+/// configuration (the operator switches radios).
+#[tauri::command]
+fn engine_stop(app: tauri::AppHandle, state: tauri::State<'_, Shell>) -> Result<(), String> {
+    stop_engine(&state);
+    // A stale token would point the app at an engine that is gone.
+    if let Ok(token) = app_token_file(&app) {
+        let _ = std::fs::remove_file(token);
+    }
+    Ok(())
+}
+
 fn stop_engine(state: &Shell) {
     if let Ok(mut g) = state.engine.lock() {
         if let Some(mut c) = g.take() {
@@ -422,6 +434,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             engine_endpoint,
             engine_start,
+            engine_stop,
             open_link,
             reveal_bundle,
             reveal_file,
