@@ -497,6 +497,16 @@ pub struct SerialParams {
     pub preflight: bool,
     /// How frames go on the air at start (`PortCmd::Link` changes it).
     pub link: LinkMode,
+    /// Raise DTR when the port opens. Kenwood radios stay silent without
+    /// it (TH-D75, macrats). Linux and macOS raise DTR on open anyway;
+    /// Windows leaves it off unless asked. Not for Icom radios, whose USB
+    /// SEND / keying settings can put PTT or CW on DTR.
+    pub dtr: bool,
+}
+
+/// Whether a radio profile needs DTR raised on open ([`SerialParams::dtr`]).
+pub fn wants_dtr(profile: &str) -> bool {
+    profile.starts_with("kenwood-")
 }
 
 /// Quiet time after which a repeater port re-reads the route before sending.
@@ -759,16 +769,16 @@ pub async fn run_serial(
     loop {
         // SM-1: Opening. Exclusive open; nothing is written on open.
         let path = p.path.clone();
-        let (baud, soft) = (p.baud, p.software_flow);
+        let (baud, soft, dtr) = (p.baud, p.software_flow, p.dtr);
         let opened = tokio::task::spawn_blocking(move || {
-            serialport::new(&path, baud)
+            let b = serialport::new(&path, baud)
                 .timeout(Duration::from_millis(100))
                 .flow_control(if soft {
                     serialport::FlowControl::Software
                 } else {
                     serialport::FlowControl::None
-                })
-                .open()
+                });
+            if dtr { b.dtr_on_open(true) } else { b }.open()
         })
         .await
         .expect("open task");
@@ -1158,6 +1168,14 @@ pub async fn run_serial(
 mod tests {
     use super::*;
     use aether_ddt2::{wrap, EscapeSet, PayloadEncoding};
+
+    #[test]
+    fn dtr_only_for_kenwood_radios() {
+        assert!(wants_dtr("kenwood-tmd750"));
+        assert!(wants_dtr("kenwood-thd75"));
+        assert!(!wants_dtr("icom-ic9700"));
+        assert!(!wants_dtr("icom-id52plus"));
+    }
 
     fn wire(seq: u16, payload: Vec<u8>) -> Vec<u8> {
         let f = Frame::new(seq, 6, 4, "KK4ODA", "KK4ODA-1", payload);

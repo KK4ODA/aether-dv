@@ -1,5 +1,5 @@
 {
-  "updated": "2026-10-30",
+  "updated": "2026-12-04",
   "statusLevels": {
     "documented": "From manufacturer manuals and source research only. Not yet tried with Aether DV.",
     "reported": "Operators report it working (see field reports). Not yet verified by the project.",
@@ -286,22 +286,33 @@
           "name": "TM-D750",
           "profile": "kenwood-tmd750",
           "status": "documented",
-          "summary": "2026 mobile. Whether its USB/Bluetooth data port carries D-STAR DV data the way D-RATS needs is not known yet; no software control of Fast Data is documented.",
-          "slowData": "unknown",
-          "fastData": "unknown",
-          "connection": "USB and Bluetooth. Its D-STAR \"Reflector Terminal Mode\" uses a different (MMDVM) protocol and does not transmit on RF.",
+          "summary": "2026 mobile, 50 W. Its data menus match the TH-D74 and TH-D75 (Menu 614, 618, 985). The manual describes sending data from a computer only in Data mode, which is Fast Data. Slow data from a computer is untested.",
+          "slowData": "unknown (receive expected, Menu 618)",
+          "fastData": "yes (Data mode, manual p. 107)",
+          "connection": "USB-C on the main unit or on the front panel (CDC virtual COM port, no USB hub), or Bluetooth. Install Kenwood's virtual COM port driver before the first connection (Windows). Its \"Reflector Terminal Mode\" is a different protocol and does not transmit on RF.",
           "steps": [
+            { "title": "Radio menus (manual pp. 29, 62-63, 107-108)", "items": [
+              "Menu 980 USB Function = COM+AF In/Out (not Mass Storage).",
+              "Menu 985 DV/DR = the connector you use: USB (Main Unit), USB (Panel) or Bluetooth.",
+              "Menu 618 Data Frame Output = All, so received D-STAR data reaches the computer.",
+              "Menu 614 Data TX End Timing: not Off. On the TH-D75, Off stops data transmission without any message.",
+              "To transmit, turn on Data mode: press [KEY] to show the digital soft keys, then [F], then [FROM]. Data mode sends Fast Data, so set mode = \"fast\" in the port configuration and use Fast Data on the other radio too.",
+              "Set DV mode with your call sign in Menu 610, and GPS Info. in Frame (Menu 630) off."
+            ]},
             { "title": "Status", "items": [
-              "Not yet set up with Aether DV. If you try it, send a report: menu path for DV data, baud rate, and whether chat and a small file worked."
+              "Not yet tried with Aether DV. Bench tests K1 to K4 (docs/bench-tests-tmd750.md) find out what it receives and sends. If you try it, send a report with the menu settings, the mode and whether chat and a small file worked."
             ]},
             { "title": "Using a repeater", "items": [
               "Set the repeater in the radio's D-STAR settings as for voice (DR or the repeater list).",
               "For this repeater only: UR = CQCQCQ, RPT1 = repeater call and module, RPT2 blank. For the linked reflector: RPT2 = the repeater's gateway (call with G), only with the trustee's agreement.",
               "Never leave a link or unlink command in UR with RPT2 on the gateway.",
-              "No documented way to read the call signs or receive status: Aether DV asks you to confirm the route. Data on this radio is still unverified."
+              "No documented way to read the call signs or receive status: Aether DV asks you to confirm the route. Fast Data through repeaters is unverified."
             ]}
           ],
-          "links": [],
+          "links": [
+            { "title": "TM-D750A/E user manual (official PDF)", "url": "https://manuals.jvckenwood.com/download/files/B5A-4729-00_01.pdf", "kind": "manual" },
+            { "title": "Kenwood amateur software downloads (virtual COM port driver, MCP-D750)", "url": "https://www.kenwood.com/i/products/info/amateur/software_download.html", "kind": "manual" }
+          ],
           "reports": []
         },
         {

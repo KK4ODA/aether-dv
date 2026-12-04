@@ -431,6 +431,7 @@ mod tests {
         for (name, text) in [
             ("ic9700", include_str!("../../../examples/ic9700.toml")),
             ("id52plus", include_str!("../../../examples/id52plus.toml")),
+            ("tmd750", include_str!("../../../examples/tmd750.toml")),
         ] {
             let c = Config::parse(text).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(c.capture, "{name}");
