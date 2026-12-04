@@ -1,5 +1,5 @@
 # aetherdv example: Kenwood TM-D750, D-STAR data over USB-C.
-# Not yet tested with Aether DV: run docs/bench-tests-tmd750.md first.
+# Tested on air 2026-12-04 (docs/bench-results.md): chat and receipts with an IC-9700.
 # TM-D750 setup (manual pp. 29, 62-63, 107-108, 125):
 #   Install Kenwood's virtual COM port driver before the first connection (Windows)
 #   Menu 980 USB Function = COM+AF In/Out
@@ -7,7 +7,8 @@
 #   Menu 618 Data Frame Output = All
 #   Menu 614 Data TX End Timing = 1    (not Off)
 #   Menu 630 GPS Info. in Frame = Off
-#   Data mode ([KEY], [F], [FROM]; DATA icon) sends Fast Data: use mode = "fast" with it
+#   Data mode ON ([KEY], [F], [FROM]; DATA icon): without it the radio never sends.
+#   It sends Fast Data, which an IC-9700 with Fast Data off decoded; keep mode = "slow".
 callsign = "KK4ODA-2"
 db = "aether-tmd750.db"
 capture = true                # record all port traffic (.aecap) for test evidence
@@ -26,7 +27,7 @@ name = "TM-D750"
 path = "/dev/serial/by-id/REPLACE-ME"   # Windows: COMn from Device Manager
 baud = 9600             # ignored over USB; the radio runs at USB speed
 profile = "kenwood-tmd750"   # raises DTR on open (Kenwood radios need it)
-mode = "slow"           # "fast" with the radio's Data mode on
+mode = "slow"           # also with Data mode on (see above)
 flow = "xonxoff"
 # link = "drats"        # D-RATS compatible frames; default "ecc" (error-corrected,
                         # only Aether DV reads them; see docs/adr/0010)

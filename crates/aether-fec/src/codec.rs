@@ -145,6 +145,12 @@ pub fn packets(frame: &[u8], p: &Params) -> Vec<u8> {
     out
 }
 
+/// The (tag, data packet count) a frame's packets carry, which the
+/// decoder groups them by.
+pub fn group(frame: &[u8], p: &Params) -> (u8, usize) {
+    ((crc32(frame) >> 24) as u8, p.counts(frame.len()).0)
+}
+
 /// XOR a packet with the whitening pattern (its own inverse).
 fn whiten(pkt: &mut [u8]) {
     let mut x: u32 = 0xAE7E_D5A1;
@@ -218,6 +224,12 @@ pub struct Decoder {
     aligned: bool,
     last_at: Option<i64>,
     groups: Vec<Group>,
+    /// For the packet count of a frame ([`Params::counts`]).
+    parity_pct: usize,
+    min_parity: usize,
+    /// Groups of frames this station sent (tag, k, when), which it may
+    /// hear back from a repeater: never someone else's transmission.
+    own: Vec<(u8, usize, i64)>,
     pub stats: Stats,
 }
 
@@ -232,8 +244,39 @@ impl Decoder {
             aligned: true,
             last_at: None,
             groups: Vec::new(),
+            parity_pct: p.parity_pct,
+            min_parity: p.min_parity,
+            own: Vec::new(),
             stats: Stats::default(),
         }
+    }
+
+    /// This station is sending the frame of group (`tag`, `k`).
+    pub fn mark_own(&mut self, tag: u8, k: usize, now: i64) {
+        self.own.retain(|o| now - o.2 < GROUP_TTL_MS);
+        self.own.push((tag, k, now));
+    }
+
+    /// Until when another station's transmission is expected to go on:
+    /// packets of a frame arrived within `wait_ms`, but not its last
+    /// packet (a sender sends them in index order, so the frame's later
+    /// overs are still to come). `None` if nothing is pending.
+    ///
+    /// A frame can be rebuilt from its first over alone, so a receiver
+    /// that answered at once could transmit over the sender's next over
+    /// (forest test, 2026-12-04: a receipt lost this way).
+    pub fn incoming_until(&self, now: i64, wait_ms: i64) -> Option<i64> {
+        self.groups
+            .iter()
+            .filter(|g| now - g.last < wait_ms)
+            .filter(|g| !self.own.iter().any(|o| o.0 == g.tag && o.1 == g.k))
+            .filter(|g| {
+                let m = (g.k * self.parity_pct).div_ceil(100).max(self.min_parity);
+                let last = g.k + m - 1;
+                u8::try_from(last).is_ok_and(|l| !g.rows.contains_key(&l))
+            })
+            .map(|g| g.last + wait_ms)
+            .max()
     }
 
     fn packet_len(&self) -> usize {
@@ -514,6 +557,42 @@ mod tests {
             encode_packets(&frame(n), &p).concat(),
             encode(&frame(n), &p)
         );
+    }
+
+    #[test]
+    fn a_frame_rebuilt_early_still_waits_for_the_senders_last_packet() {
+        let p = Params::DEFAULT;
+        let f = frame(50);
+        let pk = encode_packets(&f, &p);
+        let (k, m) = p.counts(f.len());
+        assert_eq!(pk.len(), k + m);
+        let mut d = Decoder::new(&p);
+        // First over: enough packets to rebuild the frame.
+        let first: Vec<u8> = pk[..k + 1].concat();
+        assert_eq!(d.feed(&first, 1_000), vec![f.clone()]);
+        assert_eq!(d.incoming_until(1_000, 30_000), Some(31_000));
+        assert_eq!(
+            d.incoming_until(31_000, 30_000),
+            None,
+            "gives up after the wait"
+        );
+        // Second over, 14 s later: the rest of the packets.
+        let rest: Vec<u8> = pk[k + 1..].concat();
+        assert!(d.feed(&rest, 15_000).is_empty(), "delivered once");
+        let _ = d.tick(16_000);
+        assert_eq!(d.incoming_until(16_000, 30_000), None);
+    }
+
+    #[test]
+    fn own_frames_heard_back_are_not_waited_for() {
+        let p = Params::DEFAULT;
+        let f = frame(50);
+        let pk = encode_packets(&f, &p);
+        let mut d = Decoder::new(&p);
+        let (tag, k) = group(&f, &p);
+        d.mark_own(tag, k, 0);
+        let _ = d.feed(&pk[..3].concat(), 1_000);
+        assert_eq!(d.incoming_until(1_000, 30_000), None);
     }
 
     #[test]

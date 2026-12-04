@@ -81,10 +81,15 @@ impl LinkMode {
     }
 }
 
+/// Items to queue for one error-corrected frame, and the frame's packet
+/// group (tag, data packet count).
+pub type EccItems = (Vec<Vec<u8>>, (u8, usize));
+
 /// Re-encode one D-RATS envelope as error-correcting packets, grouped into
-/// items of whole packets of at most `cap` bytes (one radio piece each).
+/// items of whole packets of at most `cap` bytes (one radio piece each),
+/// with the frame's packet group ([`aether_fec::group`]).
 /// `None` if `wire` isn't one envelope or its frame is too big.
-pub fn ecc_items(wire: &[u8], cap: Option<usize>) -> Option<Vec<Vec<u8>>> {
+pub fn ecc_items(wire: &[u8], cap: Option<usize>) -> Option<EccItems> {
     let body = wire
         .strip_prefix(&aether_ddt2::envelope::SOB[..])?
         .strip_suffix(&aether_ddt2::envelope::EOB[..])?;
@@ -100,8 +105,13 @@ pub fn ecc_items(wire: &[u8], cap: Option<usize>) -> Option<Vec<Vec<u8>>> {
             _ => out.push(pkt),
         }
     }
-    Some(out)
+    Some((out, aether_fec::group(&raw, &p)))
 }
+
+/// How long to wait for the rest of another station's error-corrected
+/// frame after its last packet arrived. The IC-9700 held its second over
+/// 14 s through WX4GPB C (2026-12-04), and up to 29 s before (2026-12-03).
+pub const INCOMING_WAIT_MS: u64 = 30_000;
 
 /// Frames the error-correcting decoder completed, as port events.
 fn deliver_ecc(
@@ -939,6 +949,7 @@ pub async fn run_serial(
         let mut ecc = aether_fec::Decoder::new(&aether_fec::Params::DEFAULT);
         // When each burst still being written was handed to the writer.
         let mut handed_at: std::collections::VecDeque<u64> = Default::default();
+        let mut incoming: Option<u64> = None;
         let lost_reason = loop {
             // The last packet of a transmission is restored after a pause.
             let late = ecc.tick(now() as i64);
@@ -949,6 +960,20 @@ pub async fn run_serial(
                 if !emit(&evt, out).await {
                     return;
                 }
+            }
+            // Don't transmit over the rest of another station's frame.
+            let until = ecc
+                .incoming_until(now() as i64, INCOMING_WAIT_MS as i64)
+                .map(|t| t as u64);
+            if until.is_some() != incoming.is_some() {
+                p.tap.event(
+                    "incoming",
+                    serde_json::json!({ "waiting": until.is_some() }),
+                );
+            }
+            if until != incoming {
+                incoming = until;
+                sched.set_incoming(until, now());
             }
             if p.preflight
                 && !persist.route_hold
@@ -1097,10 +1122,17 @@ pub async fn run_serial(
                     None => return,
                     Some(PortCmd::Send { bytes, priority, token, link: force }) => {
                         let items = match force.unwrap_or(link) {
-                            LinkMode::Ecc => ecc_items(&bytes, cap_of(&piece_bytes)).unwrap_or_else(|| {
-                                p.tap.note("frame sent as D-RATS: not one envelope, or too big to error-correct");
-                                vec![bytes]
-                            }),
+                            LinkMode::Ecc => match ecc_items(&bytes, cap_of(&piece_bytes)) {
+                                Some((items, (tag, k))) => {
+                                    // A repeater can send our own over back to us.
+                                    ecc.mark_own(tag, k, now() as i64);
+                                    items
+                                }
+                                None => {
+                                    p.tap.note("frame sent as D-RATS: not one envelope, or too big to error-correct");
+                                    vec![bytes]
+                                }
+                            },
                             LinkMode::Drats => vec![bytes],
                         };
                         for bytes in items {
@@ -1210,7 +1242,7 @@ mod tests {
     #[test]
     fn error_corrected_frames_split_between_packets_and_decode() {
         let w = wire(7, noise(120, 11));
-        let items = ecc_items(&w, Some(SLOW_PIECE_BYTES)).expect("one envelope");
+        let (items, _) = ecc_items(&w, Some(SLOW_PIECE_BYTES)).expect("one envelope");
         assert!(items.len() >= 4, "{} items", items.len());
         assert!(items.iter().all(|i| i.len() <= SLOW_PIECE_BYTES));
         // Each item is a whole transmission: the decoder resets between them.

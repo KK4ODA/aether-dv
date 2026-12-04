@@ -5,9 +5,10 @@ Evidence tags used throughout:
 - **[DOC]** manufacturer or JARL documentation
 - **[COMM]** community report
 - **[MODEL]** analytic estimate
+- **[AIR date]** seen with Aether DV on the air (`bench-results.md`)
 - **[UNK]** unknown or unverified
 
-Nothing in this document is hardware-validated yet. That is Phase C/D work (`07` §3).
+Most of this document is not hardware-validated yet. That is Phase C/D work (`07` §3); results so far are in `bench-results.md`.
 
 ## 1. D-STAR DV air interface: the parts that matter for data
 
@@ -109,7 +110,7 @@ Unknowns about the control path, all hardware-test items:
 | IC-7100, IC-9100, IC-R30, ID-31/ID-51 (non-PLUS), ID-880/IC-80/IC-92/IC-2820 etc. | Yes | **No** | — | various (IC-91/92/2820 at 38400 per D-RATS wiki) | — | n/a |
 | **Kenwood TH-D74** | **Receive only (reported)** | Yes, "Data Mode", reportedly Icom-compatible [COMM: MMDVMHost#470] | — | USB (`ttyACM`, D-Rats#309) | Yes | n/a |
 | **Kenwood TH-D75** | Reported as for TH-D74 [COMM] | Yes (manual wording "fast data TX") [COMM: macrats] | Menu 614 ≠ Off required [COMM] | USB-C CDC (DTR must be asserted) | SPP via RFCOMM ch. 2 (Menu 984) | n/a |
-| **Kenwood TM-D750 / TM-D750E** (2026 mobile; owner has one) | **[UNK]**: receive expected (Menu 618 Data Frame Output = All); sending without Data mode unknown, as on the TH-D74 | Yes: "Data mode" ([KEY], [F], [FROM]) on the manual's Fast Data page [DOC: manual p. 107] | Menu 614 Data TX End Timing as on the TH-D75; manual for firmware V1.02 | USB-C CDC on main unit and panel (Menu 980 = COM+AF In/Out, Menu 985 picks the connector), no hubs, Kenwood driver on Windows [DOC: pp. 29, 63, 125]. "Reflector Terminal Mode" over USB/BT uses MMDVM commands and doesn't transmit on RF. Engine raises DTR, as the TH-D75 needs | Yes (Menu 985 = Bluetooth) | n/a: no documented control path. Bench tests K1–K4 (`bench-tests-tmd750.md`) |
+| **Kenwood TM-D750 / TM-D750E** (2026 mobile; owner has one) | **Receive only** [AIR 2026-12-04]: receives with Menu 618 = All; never keys for computer data without Data mode, as reported for the TH-D74 | **Sends in Data mode** ([KEY], [F], [FROM]) [DOC: manual p. 107; AIR 2026-12-04]; an IC-9700 with Fast Data off decoded it | Menu 614 Data TX End Timing as on the TH-D75; manual for firmware V1.02 | USB-C CDC on main unit and panel (Menu 980 = COM+AF In/Out, Menu 985 picks the connector), no hubs, Kenwood driver on Windows [DOC: pp. 29, 63, 125]. "Reflector Terminal Mode" over USB/BT uses MMDVM commands and doesn't transmit on RF. Engine raises DTR, as the TH-D75 needs | Yes (Menu 985 = Bluetooth) | n/a: no documented control path. Bench tests K1–K4 (`bench-tests-tmd750.md`) |
 
 Matrix maintenance: this table becomes `profiles/*.toml` in the codebase, and each cell carries its evidence level. The UI shows "unverified" for anything below Hardware level.
 

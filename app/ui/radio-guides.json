@@ -286,9 +286,9 @@
           "name": "TM-D750",
           "profile": "kenwood-tmd750",
           "status": "documented",
-          "summary": "2026 mobile, 50 W. Its data menus match the TH-D74 and TH-D75 (Menu 614, 618, 985). The manual describes sending data from a computer only in Data mode, which is Fast Data. Slow data from a computer is untested.",
-          "slowData": "unknown (receive expected, Menu 618)",
-          "fastData": "yes (Data mode, manual p. 107)",
+          "summary": "2026 mobile, 50 W. Its data menus match the TH-D74 and TH-D75 (Menu 614, 618, 985). Through WX4GPB C on 2026-12-04 it received slow data, and sent computer data only in Data mode (Fast Data), which an IC-9700 with Fast Data off decoded. Chat and receipts worked both ways.",
+          "slowData": "receives (tested); does not send from a computer (tested)",
+          "fastData": "sends in Data mode (tested; manual p. 107)",
           "connection": "USB-C on the main unit or on the front panel (CDC virtual COM port, no USB hub), or Bluetooth. Install Kenwood's virtual COM port driver before the first connection (Windows). Its \"Reflector Terminal Mode\" is a different protocol and does not transmit on RF.",
           "steps": [
             { "title": "Radio menus (manual pp. 29, 62-63, 107-108)", "items": [
@@ -296,11 +296,11 @@
               "Menu 985 DV/DR = the connector you use: USB (Main Unit), USB (Panel) or Bluetooth.",
               "Menu 618 Data Frame Output = All, so received D-STAR data reaches the computer.",
               "Menu 614 Data TX End Timing: not Off. On the TH-D75, Off stops data transmission without any message.",
-              "To transmit, turn on Data mode: press [KEY] to show the digital soft keys, then [F], then [FROM]. Data mode sends Fast Data, so set mode = \"fast\" in the port configuration and use Fast Data on the other radio too.",
+              "To transmit, Data mode must be on: press [KEY] to show the digital soft keys, then [F], then [FROM] (DATA icon). Without it the radio takes the data and never keys. Data mode sends Fast Data; an IC-9700 with Fast Data off decoded it, so keep mode = \"slow\" in the port configuration.",
               "Set DV mode with your call sign in Menu 610, and GPS Info. in Frame (Menu 630) off."
             ]},
             { "title": "Status", "items": [
-              "Not yet tried with Aether DV. Bench tests K1 to K4 (docs/bench-tests-tmd750.md) find out what it receives and sends. If you try it, send a report with the menu settings, the mode and whether chat and a small file worked."
+              "Tested on air 2026-12-04 (docs/bench-results.md): chat and receipts through WX4GPB C with an IC-9700, error-corrected frames. Not yet tested: files, Fast Data to other radios, and Bluetooth. The radio sometimes holds data several seconds before it keys."
             ]},
             { "title": "Using a repeater", "items": [
               "Set the repeater in the radio's D-STAR settings as for voice (DR or the repeater list).",

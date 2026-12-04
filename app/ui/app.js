@@ -57,7 +57,7 @@ const modeOf = (p) => MODES[p && p.pathKind] || MODES.rf_slow;
 // Why a radio port is not sending (scheduler, docs/10 §4.4).
 const WAIT_WORDS = {
   voice: 'Voice on the channel', voice_gap: 'Waiting after voice', other_mode: 'Repeater busy in another mode',
-  signal: 'Channel busy', receiving: 'Receiving', holdoff: 'Waiting for a turn', gap: 'Leaving room for others',
+  signal: 'Channel busy', receiving: 'Receiving', incoming: 'Another station is still sending', holdoff: 'Waiting for a turn', gap: 'Leaving room for others',
   courtesy: 'Courtesy pause', paused: 'Paused by you', route: 'Held until the route is OK',
 };
 const GATE_WORDS = {
