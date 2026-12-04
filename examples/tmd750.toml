@@ -1,0 +1,39 @@
+# aetherdv example: Kenwood TM-D750, D-STAR data over USB-C.
+# Not yet tested with Aether DV: run docs/bench-tests-tmd750.md first.
+# TM-D750 setup (manual pp. 29, 62-63, 107-108, 125):
+#   Install Kenwood's virtual COM port driver before the first connection (Windows)
+#   Menu 980 USB Function = COM+AF In/Out
+#   Menu 985 DV/DR = USB (Main Unit)   (or USB (Panel), or Bluetooth)
+#   Menu 618 Data Frame Output = All
+#   Menu 614 Data TX End Timing = 1    (not Off)
+#   Menu 630 GPS Info. in Frame = Off
+#   Data mode ([KEY], [F], [FROM]; DATA icon) sends Fast Data: use mode = "fast" with it
+callsign = "KK4ODA-2"
+db = "aether-tmd750.db"
+capture = true                # record all port traffic (.aecap) for test evidence
+api_listen = "127.0.0.1:7375"
+
+# Your fixed position, sent only when you run `aetherdv-cli send-position PORT`.
+# [position]
+# lat = 33.749
+# lon = -84.388
+# comment = "Aether DV"
+# symbol = "/-"            # APRS symbol: table + code ("/-" house, "/>" car)
+
+[[port]]
+kind = "serial"
+name = "TM-D750"
+path = "/dev/serial/by-id/REPLACE-ME"   # Windows: COMn from Device Manager
+baud = 9600             # ignored over USB; the radio runs at USB speed
+profile = "kenwood-tmd750"   # raises DTR on open (Kenwood radios need it)
+mode = "slow"           # "fast" with the radio's Data mode on
+flow = "xonxoff"
+# link = "drats"        # D-RATS compatible frames; default "ecc" (error-corrected,
+                        # only Aether DV reads them; see docs/adr/0010)
+
+# No CI-V: Kenwood documents no way to read the route or switch Fast Data.
+# Through a repeater, Aether DV asks you to confirm the route (docs/10).
+# [port.route]
+# via = "repeater"
+# repeater = "W4DOC B"
+# scope = "repeater"

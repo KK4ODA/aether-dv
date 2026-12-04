@@ -1275,6 +1275,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 route,
                 piece_bytes,
                 link,
+                profile,
                 ..
             } => {
                 let r = crate::route::Route::from_config(route.as_ref());
@@ -1313,6 +1314,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                         .is_open(),
                     preflight: civ_capable && r.scope != crate::route::Scope::Direct,
                     link: LinkMode::parse(&link).unwrap_or(LinkMode::Ecc),
+                    dtr: crate::ports::wants_dtr(&profile),
                 };
                 tokio::spawn(run_serial(params, rx, evt_tx.clone()));
             }

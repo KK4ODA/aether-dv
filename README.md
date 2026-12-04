@@ -12,7 +12,7 @@ Aether DV exists because of D-RATS and the people who built and maintain it; see
 
 Installers for Windows, macOS (Apple silicon) and Linux (.deb, .rpm, AppImage) are on the [releases page](https://github.com/KK4ODA/aether-dv-releases/releases). The app checks for updates when it starts and offers to install them.
 
-To connect a radio, see [Part A of the bench test guide](docs/bench-tests.md#part-a--preparation-once) and the example configurations for the [IC-9700](examples/ic9700.toml) and [ID-52 PLUS](examples/id52plus.toml). The app's **Radio Setup** view has step-by-step settings for each supported radio.
+To connect a radio, see [Part A of the bench test guide](docs/bench-tests.md#part-a--preparation-once) and the example configurations for the [IC-9700](examples/ic9700.toml), [ID-52 PLUS](examples/id52plus.toml) and [TM-D750](examples/tmd750.toml) (not yet tested; see [its bench tests](docs/bench-tests-tmd750.md)). The app's **Radio Setup** view has step-by-step settings for each supported radio.
 
 ## What it does
 
@@ -82,6 +82,7 @@ On the bench, IC-9700 to ID-52 PLUS on 2 m simplex ([bench results](docs/bench-r
 | [docs/08-risks-and-roadmap.md](docs/08-risks-and-roadmap.md) | Risks and phased roadmap with acceptance criteria |
 | [docs/phase-c/README.md](docs/phase-c/README.md) | Phase C status, and how to run the engine and app from source |
 | [docs/bench-tests.md](docs/bench-tests.md) | Setting up two radios, and the bench tests step by step |
+| [docs/bench-tests-tmd750.md](docs/bench-tests-tmd750.md) | Bench tests for the Kenwood TM-D750 |
 | [docs/bench-results.md](docs/bench-results.md) | What the bench tests found, release by release |
 | [docs/releases/](docs/releases/) | Release notes |
 

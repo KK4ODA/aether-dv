@@ -18,6 +18,7 @@ Date: 2026-10-29 · Status: **research deliverable, no production code** · Lice
 | [12-fast-ip-paths.md](12-fast-ip-paths.md) | Fast IP paths (design note): tiered internet and amateur-IP paths (tuned legacy, unicast relay, direct peer links, AREDN/HamWAN), streaming ALP, path choice with RF failover, plan |
 | [13-resilient-servers-and-relays.md](13-resilient-servers-and-relays.md) | Resilient servers and store-and-forward relays (design note): ratflector cluster across sites, client failover, presence; message relays that move traffic to RF when a site loses internet, with receipts and RF protection |
 | [bench-tests.md](bench-tests.md) | Step-by-step bench tests for the IC-9700 and ID-52 PLUS (setup, five recorded tests, troubleshooting) |
+| [bench-tests-tmd750.md](bench-tests-tmd750.md) | Bench tests for the Kenwood TM-D750 with the IC-9700: what it receives and sends, slow data and Fast Data |
 | [bench-results.md](bench-results.md) | Results of the bench tests: key-up, air time, flow control, voice sensing (IC-9700, ID-52 PLUS) |
 | [adr/](adr/) | ADR-0001 … 0011 (0001, 0002, 0005, 0006, 0008, 0009 Accepted; 0010, 0011 Proposed) |
 | [decisions.md](decisions.md) | Owner decision log |
