@@ -353,6 +353,56 @@
       ]
     },
     {
+      "name": "ports.setChatSends",
+      "summary": "Receipts for chat on a radio port (ADR-0011). A chat line to one station, sent as error-corrected frames, asks for a receipt and is transmitted up to `sends` times without one (1 to 3); 0 asks for no receipts. Takes effect from the next line; not saved by the engine.",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sends",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "chatSends": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            }
+          },
+          "required": [
+            "chatSends"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "errors": [
+        {
+          "code": 1404,
+          "message": "not found"
+        }
+      ],
+      "tags": [
+        {
+          "name": "ports"
+        }
+      ]
+    },
+    {
       "name": "ports.create",
       "summary": "Create a port (radio or ratflector).",
       "params": [
@@ -1028,6 +1078,52 @@
       "tags": [
         {
           "name": "chat"
+        }
+      ]
+    },
+    {
+      "name": "chat.resend",
+      "summary": "Send a line that got no receipt (receipt none) once more, with the same seq. The line reports receipt waiting again; without a receipt after this transmission it reports none.",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "description": "Chat line id"
+          }
+        }
+      ],
+      "result": {
+        "name": "requested",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "requested": {
+              "type": "boolean"
+            },
+            "sends": {
+              "type": "integer",
+              "minimum": 2,
+              "description": "Transmissions of the line in all"
+            }
+          },
+          "required": [
+            "requested",
+            "sends"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "tags": [
+        {
+          "name": "chat"
+        }
+      ],
+      "errors": [
+        {
+          "code": 1404,
+          "message": "not found"
         }
       ]
     },
@@ -2653,6 +2749,15 @@
               null
             ],
             "description": "How frames are sent (radio ports): ecc or drats"
+          },
+          "chatSends": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 3,
+            "description": "Most transmissions of a chat line without a receipt (radio ports); 0 asks for no receipts"
           }
         },
         "additionalProperties": false,
@@ -2984,7 +3089,12 @@
           "sends": {
             "type": "integer",
             "minimum": 1,
-            "description": "Transmissions so far of a line waiting for a receipt"
+            "description": "Transmissions so far of a line that asked for a receipt"
+          },
+          "maxSends": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Transmissions after which the line gives up waiting (receipt none)"
           },
           "pathKind": {
             "$ref": "#/components/schemas/PathKind"

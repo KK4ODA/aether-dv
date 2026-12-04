@@ -27,6 +27,10 @@ pub enum PortCmd {
         /// Send in this form whatever the port's setting (chat receipts
         /// always go error-corrected).
         link: Option<LinkMode>,
+        /// Chat receipts (`seq`s) for the frame's addressee, carried in
+        /// front of the frame when it goes error-corrected
+        /// ([`with_receipts`]).
+        receipts: Vec<u16>,
     },
     /// A channel-sense source reports the channel (`None` = clear).
     Channel {
@@ -85,15 +89,61 @@ impl LinkMode {
 /// group (tag, data packet count).
 pub type EccItems = (Vec<Vec<u8>>, (u8, usize));
 
+/// First byte of an error-corrected frame that carries chat receipts in
+/// front of a DDT2 frame (ADR-0011). DDT2 frames start with 0xDD or 0x22.
+pub const RECEIPTS_MAGIC: u8 = 0xAE;
+const RECEIPTS_VERSION: u8 = 1;
+/// Most receipts carried in one frame.
+pub const MAX_RECEIPTS: usize = 32;
+
+/// DDT2 frame `raw` with receipt `seqs` (at most [`MAX_RECEIPTS`]) in
+/// front: magic, version, count, the `seq`s (big-endian u16), the frame.
+/// The receipts are from the frame's sender to its addressee.
+pub fn with_receipts(seqs: &[u16], raw: &[u8]) -> Vec<u8> {
+    let seqs = &seqs[..seqs.len().min(MAX_RECEIPTS)];
+    let mut out = vec![RECEIPTS_MAGIC, RECEIPTS_VERSION, seqs.len() as u8];
+    for s in seqs {
+        out.extend(s.to_be_bytes());
+    }
+    out.extend(raw);
+    out
+}
+
+/// The receipts and the DDT2 frame in an error-corrected frame; no
+/// receipts for a plain DDT2 frame. `None` if it is malformed or of a
+/// later version.
+pub fn split_receipts(raw: &[u8]) -> Option<(Vec<u16>, &[u8])> {
+    let [RECEIPTS_MAGIC, rest @ ..] = raw else {
+        return Some((Vec::new(), raw));
+    };
+    let [RECEIPTS_VERSION, n, rest @ ..] = rest else {
+        return None;
+    };
+    let n = *n as usize;
+    if rest.len() < 2 * n {
+        return None;
+    }
+    let (seqs, frame) = rest.split_at(2 * n);
+    let seqs = seqs
+        .chunks_exact(2)
+        .map(|c| u16::from_be_bytes([c[0], c[1]]))
+        .collect();
+    Some((seqs, frame))
+}
+
 /// Re-encode one D-RATS envelope as error-correcting packets, grouped into
 /// items of whole packets of at most `cap` bytes (one radio piece each),
-/// with the frame's packet group ([`aether_fec::group`]).
+/// with the frame's packet group ([`aether_fec::group`]). `receipts`, if
+/// any, go in front of the frame ([`with_receipts`]).
 /// `None` if `wire` isn't one envelope or its frame is too big.
-pub fn ecc_items(wire: &[u8], cap: Option<usize>) -> Option<EccItems> {
+pub fn ecc_items(wire: &[u8], cap: Option<usize>, receipts: &[u16]) -> Option<EccItems> {
     let body = wire
         .strip_prefix(&aether_ddt2::envelope::SOB[..])?
         .strip_suffix(&aether_ddt2::envelope::EOB[..])?;
-    let raw = aether_ddt2::yenc::decode(body).ok()?;
+    let mut raw = aether_ddt2::yenc::decode(body).ok()?;
+    if !receipts.is_empty() {
+        raw = with_receipts(receipts, &raw);
+    }
     let p = aether_fec::Params::DEFAULT;
     if raw.len() > aether_fec::max_frame(&p) {
         return None;
@@ -130,12 +180,35 @@ fn deliver_ecc(
                 "restored": s.restored, "frames": s.frames, "withParity": s.rebuilt_with_parity,
             }),
         );
-        match Frame::decode(&raw) {
-            Ok(frame) => out.push(PortEvt::Frame {
-                port: port.into(),
-                frame,
-                ecc: true,
-            }),
+        let Some((seqs, raw)) = split_receipts(&raw) else {
+            tap.note("error-corrected frame with receipts did not parse");
+            continue;
+        };
+        match Frame::decode(raw) {
+            Ok(frame) => {
+                if let Some((&first, rest)) = seqs.split_first() {
+                    // One receipt frame, as if sent on its own.
+                    let more: Vec<u8> = rest.iter().flat_map(|s| s.to_be_bytes()).collect();
+                    let receipt = Frame::new(
+                        first,
+                        aether_ddt2::session::id::CHAT,
+                        aether_ddt2::session::chat::RECEIPT,
+                        &String::from_utf8_lossy(&frame.src),
+                        &String::from_utf8_lossy(&frame.dst),
+                        more,
+                    );
+                    out.push(PortEvt::Frame {
+                        port: port.into(),
+                        frame: receipt,
+                        ecc: true,
+                    });
+                }
+                out.push(PortEvt::Frame {
+                    port: port.into(),
+                    frame,
+                    ecc: true,
+                })
+            }
             Err(e) => tap.note(&format!("error-corrected frame did not parse: {e}")),
         }
     }
@@ -1120,9 +1193,9 @@ pub async fn run_serial(
                 },
                 c = cmd.recv() => match c {
                     None => return,
-                    Some(PortCmd::Send { bytes, priority, token, link: force }) => {
+                    Some(PortCmd::Send { bytes, priority, token, link: force, receipts }) => {
                         let items = match force.unwrap_or(link) {
-                            LinkMode::Ecc => match ecc_items(&bytes, cap_of(&piece_bytes)) {
+                            LinkMode::Ecc => match ecc_items(&bytes, cap_of(&piece_bytes), &receipts) {
                                 Some((items, (tag, k))) => {
                                     // A repeater can send our own over back to us.
                                     ecc.mark_own(tag, k, now() as i64);
@@ -1242,7 +1315,7 @@ mod tests {
     #[test]
     fn error_corrected_frames_split_between_packets_and_decode() {
         let w = wire(7, noise(120, 11));
-        let (items, _) = ecc_items(&w, Some(SLOW_PIECE_BYTES)).expect("one envelope");
+        let (items, _) = ecc_items(&w, Some(SLOW_PIECE_BYTES), &[]).expect("one envelope");
         assert!(items.len() >= 4, "{} items", items.len());
         assert!(items.iter().all(|i| i.len() <= SLOW_PIECE_BYTES));
         // Each item is a whole transmission: the decoder resets between them.
@@ -1258,7 +1331,40 @@ mod tests {
         assert_eq!((f.seq, f.payload.len()), (7, 120));
         assert_eq!(d.stats.rebuilt_with_parity, 0);
         // Not an envelope: left alone.
-        assert!(ecc_items(b"hello", Some(180)).is_none());
+        assert!(ecc_items(b"hello", Some(180), &[]).is_none());
+    }
+
+    #[test]
+    fn receipts_go_in_front_of_a_frame_and_come_back_out() {
+        let raw = Frame::new(5, 1, 0, "W4AET", "KK4ODA", b"73".to_vec())
+            .encode(aether_ddt2::PayloadEncoding::Never)
+            .unwrap();
+        let both = with_receipts(&[7, 0x1234], &raw);
+        assert_eq!(&both[..7], &[RECEIPTS_MAGIC, 1, 2, 0, 7, 0x12, 0x34]);
+        assert_eq!(split_receipts(&both), Some((vec![7, 0x1234], &raw[..])));
+        // A plain DDT2 frame has none.
+        assert_eq!(split_receipts(&raw), Some((Vec::new(), &raw[..])));
+        // Short, or a later version: not read.
+        assert_eq!(split_receipts(&[RECEIPTS_MAGIC, 1, 2, 0, 7]), None);
+        assert_eq!(split_receipts(&[RECEIPTS_MAGIC, 2, 0]), None);
+        // Through the error-correcting packets as one group.
+        let w = wire(5, b"73".to_vec());
+        let (items, _) = ecc_items(&w, Some(SLOW_PIECE_BYTES), &[7]).unwrap();
+        let mut d = aether_fec::Decoder::new(&aether_fec::Params::DEFAULT);
+        let got: Vec<Vec<u8>> = items.iter().flat_map(|i| d.feed(i, 0)).collect();
+        let (seqs, f) = split_receipts(&got[0]).unwrap();
+        assert_eq!((seqs, Frame::decode(f).unwrap().seq), (vec![7], 5));
+        // Received: a receipt frame from the sender, then the frame.
+        let mut out = Vec::new();
+        deliver_ecc("rf", &d, got, &Tap::default(), &mut out);
+        let kinds: Vec<(u8, u16)> = out
+            .iter()
+            .map(|e| match e {
+                PortEvt::Frame { frame, .. } => (frame.kind, frame.seq),
+                _ => panic!("a frame"),
+            })
+            .collect();
+        assert_eq!(kinds, vec![(0x41, 7), (4, 5)]);
     }
 
     #[test]

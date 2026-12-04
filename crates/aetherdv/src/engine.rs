@@ -32,6 +32,7 @@ use crate::capture::Tap;
 pub use diag::DiagCmd;
 pub use messages::MsgCmd;
 pub use positions::PosCmd;
+pub use receipts::MAX_CHAT_SENDS;
 pub use repeater::{RouteCmd, REFLECTOR_FILE_LIMIT};
 
 pub type Reply<T> = oneshot::Sender<Result<T, ApiError>>;
@@ -103,6 +104,17 @@ pub enum Cmd {
     SetLink {
         port: String,
         mode: String,
+        reply: Reply<Value>,
+    },
+    /// `ports.setChatSends`: receipts and resends for chat on a radio port.
+    SetChatSends {
+        port: String,
+        sends: u32,
+        reply: Reply<Value>,
+    },
+    /// `chat.resend`: send a line without a receipt once more.
+    ChatResend {
+        id: i64,
         reply: Reply<Value>,
     },
     /// `chat.cancel`: take back a queued chat line before it's sent.
@@ -180,6 +192,9 @@ struct PortState {
     piece_bytes: Option<usize>,
     /// How frames go on the air (radio ports only).
     link_mode: Option<LinkMode>,
+    /// Most transmissions of a chat line that asks for a receipt; 0 asks
+    /// for none (`chat_sends`, ADR-0011).
+    chat_sends: u32,
 }
 
 fn unix_ms() -> i64 {
@@ -390,6 +405,7 @@ impl Engine {
             priority: prio,
             token,
             link: None,
+            receipts: Vec::new(),
         })
         .await
         .map_err(|_| ApiError::new(E_INTERNAL, "port stopped"))
@@ -565,6 +581,7 @@ impl Engine {
                                 priority: prio,
                                 token: None,
                                 link: None,
+                                receipts: Vec::new(),
                             })
                             .await;
                     });
@@ -639,7 +656,7 @@ impl Engine {
                 let mut v: Vec<Value> = self
                     .ports
                     .iter()
-                    .map(|(name, p)| json!({ "id": name, "name": name, "kind": p.kind, "pathKind": p.path_kind, "state": p.state, "detail": p.detail, "civ": p.civ.is_some(), "radioFastData": p.radio_fast, "pieceBytes": p.piece_bytes, "link": p.link_mode.map(LinkMode::as_str), "route": self.route_json(name), "channel": self.channel_json(name) }))
+                    .map(|(name, p)| json!({ "id": name, "name": name, "kind": p.kind, "pathKind": p.path_kind, "state": p.state, "detail": p.detail, "civ": p.civ.is_some(), "radioFastData": p.radio_fast, "pieceBytes": p.piece_bytes, "link": p.link_mode.map(LinkMode::as_str), "chatSends": p.link_mode.map(|_| p.chat_sends), "route": self.route_json(name), "channel": self.channel_json(name) }))
                     .collect();
                 v.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
                 let _ = r.send(Ok(Value::Array(v)));
@@ -743,6 +760,35 @@ impl Engine {
                     };
                     self.log("info", Some(&port), msg);
                 }
+                let _ = reply.send(res);
+            }
+            Cmd::SetChatSends { port, sends, reply } => {
+                let res = match self.ports.get_mut(&port) {
+                    None => Err(ApiError::new(E_NOT_FOUND, format!("no port {port}"))),
+                    Some(p) if p.link_mode.is_none() => Err(ApiError::new(
+                        E_INVALID,
+                        "only radio ports ask for chat receipts",
+                    )),
+                    Some(_) if sends > MAX_CHAT_SENDS => {
+                        Err(ApiError::new(E_INVALID, "sends must be 0 to 3"))
+                    }
+                    Some(p) => {
+                        p.chat_sends = sends;
+                        Ok(json!({ "chatSends": sends }))
+                    }
+                };
+                if res.is_ok() {
+                    let msg = match sends {
+                        0 => "chat lines ask for no receipt".to_string(),
+                        1 => "chat lines ask for a receipt, sent once".to_string(),
+                        n => format!("chat lines ask for a receipt, sent up to {n} times"),
+                    };
+                    self.log("info", Some(&port), &msg);
+                }
+                let _ = reply.send(res);
+            }
+            Cmd::ChatResend { id, reply } => {
+                let res = self.chat_resend(id).await;
                 let _ = reply.send(res);
             }
             Cmd::ChatCancel { port, id, reply } => {
@@ -1184,12 +1230,15 @@ impl Engine {
         if receipt {
             self.expect_receipt(line.id, &port, &line.dst, frame.seq, bytes.clone());
         }
+        // Receipts we owe this station ride with the line if they can.
+        let receipts = self.receipts_to_ride(&port, &line.dst, &bytes).await;
         let tx = self.ports[&port].tx.clone();
         tx.send(PortCmd::Send {
             bytes,
             priority: Priority::Chat,
             token: Some(line.id),
-            link: None,
+            link: (!receipts.is_empty()).then_some(LinkMode::Ecc),
+            receipts,
         })
         .await
         .map_err(|_| ApiError::new(E_INTERNAL, "port stopped"))?;
@@ -1323,6 +1372,10 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
             PortConfig::Serial { link, .. } => Some(LinkMode::parse(link).unwrap_or(LinkMode::Ecc)),
             _ => None,
         };
+        let chat_sends = match pc {
+            PortConfig::Serial { chat_sends, .. } => *chat_sends,
+            _ => 0,
+        };
         let civ_model = match pc {
             PortConfig::Serial {
                 civ: Some(c),
@@ -1374,6 +1427,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 link,
                 piece_bytes,
                 link_mode,
+                chat_sends,
             },
         );
     }
@@ -1400,9 +1454,9 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 "kind": "ratflector", "name": name, "host": host, "tcpPort": tcp_port,
                 "password": password.as_ref().map(|_| "(set, not included)"),
             }),
-            PortConfig::Serial { name, path, baud, profile, mode, flow, civ, route, link, .. } => json!({
+            PortConfig::Serial { name, path, baud, profile, mode, flow, civ, route, link, chat_sends, .. } => json!({
                 "kind": "serial", "name": name, "path": path, "baud": baud,
-                "profile": profile, "mode": mode, "flow": flow, "link": link,
+                "profile": profile, "mode": mode, "flow": flow, "link": link, "chatSends": chat_sends,
                 "route": route.as_ref().map(|r| json!({ "via": r.via, "repeater": r.repeater, "scope": r.scope, "recheckMin": r.recheck_min, "inferVoice": r.infer_voice, "answerBroadcast": r.answer_broadcast })),
                 "civ": civ.as_ref().map(|c| json!({ "path": c.path, "baud": c.baud, "addr": c.addr, "allowSet": c.allow_set })),
             }),
