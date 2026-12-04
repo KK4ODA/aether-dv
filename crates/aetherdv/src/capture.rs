@@ -459,6 +459,7 @@ pub fn report(header: &Value, records: &[Record]) -> String {
         "flow",
         "write_wait",
         "link",
+        "incoming",
     ];
     let mut lines = Vec::new();
     let mut last_route = String::new();

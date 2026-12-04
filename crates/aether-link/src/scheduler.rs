@@ -203,6 +203,9 @@ pub enum Wait {
     Busy(Busy),
     /// Data is being received.
     Receiving,
+    /// Another station's transmission has more overs to come (part of an
+    /// error-corrected frame arrived, but not its last packet).
+    Incoming,
     /// Hold-off after receive activity (and the repeater's tail).
     HoldOff,
     /// Waiting out the gap after voice.
@@ -222,6 +225,7 @@ impl Wait {
             Wait::Busy(Busy::OtherMode) => "other_mode",
             Wait::Busy(Busy::Signal) => "signal",
             Wait::Receiving => "receiving",
+            Wait::Incoming => "incoming",
             Wait::HoldOff => "holdoff",
             Wait::VoiceGap => "voice_gap",
             Wait::Gap => "gap",
@@ -273,6 +277,8 @@ pub struct Scheduler {
     sensed: bool,
     own_end: Option<Millis>,
     held_route: bool,
+    /// Another station is expected to send more until this time.
+    incoming: Option<Millis>,
     paused: bool,
     paused_until: Option<Millis>,
     /// Jittered start time chosen for the current wait, with the base it
@@ -308,6 +314,7 @@ impl Scheduler {
             sensed: false,
             own_end: None,
             held_route: false,
+            incoming: None,
             paused: false,
             paused_until: None,
             jitter: None,
@@ -445,6 +452,19 @@ impl Scheduler {
         self.deadline = Some(now);
     }
 
+    /// Another station is expected to send more until `until` (`None`:
+    /// nothing pending). Nothing of ours starts before then, so we don't
+    /// transmit over the rest of its transmission.
+    pub fn set_incoming(&mut self, until: Option<Millis>, now: Millis) {
+        if self.incoming == until {
+            return;
+        }
+        self.incoming = until;
+        if !matches!(self.state, State::Writing | State::AirDrain | State::Down) {
+            self.deadline = Some(now);
+        }
+    }
+
     /// Operator pause: indefinitely (`until = None`) or until a time.
     pub fn pause(&mut self, until: Option<Millis>, now: Millis) {
         self.paused = until.is_none();
@@ -546,6 +566,9 @@ impl Scheduler {
         }
         if let Some(b) = self.busy {
             return Err((Wait::Busy(b), None));
+        }
+        if let Some(t) = self.incoming.filter(|&t| now < t) {
+            return Err((Wait::Incoming, Some(t)));
         }
         // Waits caused by other stations, each with its reason.
         let mut waits: Vec<(Millis, Wait)> = Vec::new();
@@ -759,6 +782,41 @@ mod tests {
         assert!(s.poll(100 + air).is_none(), "listen window after our burst");
         let b2 = s.poll(100 + air + 300).expect("chat after listen window");
         assert_eq!(b2.items[0].id, 3);
+    }
+
+    #[test]
+    fn nothing_starts_while_another_stations_frame_has_overs_to_come() {
+        let mut s = Scheduler::new(profile(), 1);
+        // The peer's first over: a frame rebuilt, its last packet not seen.
+        s.on_rx(1_000);
+        s.on_frame(1_000);
+        s.set_incoming(Some(31_000), 1_000);
+        s.enqueue(Priority::Control, item(1, 175));
+        assert!(s.poll(20_000).is_none(), "the peer's next over may come");
+        assert_eq!(
+            s.status(20_000),
+            Status::Waiting {
+                why: Wait::Incoming,
+                until: Some(31_000)
+            }
+        );
+        assert!(Wait::Incoming.holds_timers());
+        // The peer's second over, 14 s later, ends the wait; the usual
+        // hold-off after receiving follows.
+        s.on_rx(15_000);
+        s.set_incoming(None, 15_000);
+        assert!(s.poll(15_000).is_none());
+        assert!(s.poll(40_000).is_some());
+    }
+
+    #[test]
+    fn the_wait_for_more_overs_ends_by_itself() {
+        let mut s = Scheduler::new(profile(), 1);
+        s.on_rx(1_000);
+        s.set_incoming(Some(31_000), 1_000);
+        s.enqueue(Priority::Chat, item(1, 100));
+        assert!(s.poll(30_999).is_none());
+        assert!(s.poll(31_000).is_some());
     }
 
     #[test]

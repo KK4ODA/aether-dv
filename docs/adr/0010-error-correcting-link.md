@@ -19,7 +19,7 @@ At that error rate almost no D-RATS chat frame arrives. In the simulation below,
    - Packets are XORed with a fixed pseudo-random pattern, then the bytes radios and D-STAR reserve (the D-RATS escape set, `=` and 0x76) are escaped.
 2. **A per-port switch.** `link = "ecc"` (the default for radio ports) sends the new format. `link = "drats"` sends D-RATS envelopes as before. The app shows it as **D-RATS compatible mode** in the port sheet. `ports.setLink` changes it at run time; the app remembers the choice on each computer, like the transmission size. Ratflector ports always send D-RATS.
 3. **Receivers decode both formats on every radio port**, whatever the switch says. An Aether DV station in D-RATS compatible mode still reads error-corrected frames.
-4. **Transmissions split between packets.** An error-corrected frame is queued as several items of whole packets, each within the transmission size (180 bytes by default). The receiver restores the last packet of a transmission after 600 ms of quiet.
+4. **Transmissions split between packets.** An error-corrected frame is queued as several items of whole packets, each within the transmission size (180 bytes by default). The receiver restores the last packet of a transmission after 600 ms of quiet. A receiver doesn't start a transmission of its own while another station's frame has packets still to come (its last packet not yet seen), up to 30 s after that frame's latest packet: a frame can be rebuilt from its first over, and an answer sent at once can collide with the sender's next over (forest test, 2026-12-04).
 5. **Frames too big for the format go as D-RATS** (raw frames over 1010 bytes, where k + m would pass 255 packets). None of today's DV slow data frames is that big.
 
 ## Simulation

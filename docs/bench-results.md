@@ -128,3 +128,24 @@ Procedure: [repeater-tests.md](repeater-tests.md). WX4GPB C (2 m, Stone Mountain
 - **TX timing during long writes.** CI-V stays quiet while the radio takes a burst (bench Test 5b), so a radio that keyed during that time showed no key-up or air time. While a test is recording, the TX state (`1C 00`, nothing else) is now read twice a second during the write, and watched up to 40 s after hand-off.
 
 **Next:** error-corrected frames between Aether DV stations, with a D-RATS compatible mode, are in [ADR-0010](adr/0010-error-correcting-link.md) (simulated: 98% of chat lines at 1% bit errors, against none as D-RATS). Repeat R1 from the forest with them, then R1, R3 and R4 with the ID-52 PLUS where it has a clear path to the repeater. Chat receipts with resends ([ADR-0011](adr/0011-chat-receipts.md)) are tested in the same run.
+
+## 2026-12-04: TM-D750 from the forest through WX4GPB C (0.3.10)
+
+The ID-52 PLUS (5 W) still didn't reach the repeater cleanly from the forest, so the laptop used the **Kenwood TM-D750** (50 W mobile) as KK4ODA-1, with `profile = "kenwood-tmd750"`, `mode = "slow"`, error-corrected frames and receipts. IC-9700 at home as before (CI-V, slow, Fast Data off). Both radios DR, WX4GPB C, Local CQ. The two summaries were aligned by their start times; both recorded the same 86 B over 0.15 s apart, so the clocks agree within about 0.2 s. Times below are the IC-9700's.
+
+| Result | Evidence |
+|---|---|
+| The TM-D750 receives slow data | It received the IC-9700's chat lines and receipt in full (175, 173 + 88 B), 4 bytes corrected. Menu 618 = All. |
+| The TM-D750 sends computer data **only in Data mode** | With Data mode off it took the bytes and never keyed. With Data mode on ([KEY], [F], [FROM]) it keyed. |
+| The IC-9700 decodes the TM-D750's Data mode overs **with its own Fast Data off** | 172–173 B arrived in 0.3–0.4 s (slow data takes about 1.5 s for that), and decoded: 2 error-corrected frames, 2 packets restored after dropped bytes. |
+| Chat both ways through the repeater, with receipts | The laptop's line: delivered on the first transmission, receipt 15 s after the line. The IC-9700's line: delivered after 2 transmissions (a receipt lost, below). |
+| The TM-D750 can hold data before it keys | One 172 B receipt took 8.7 s to be accepted by the radio, with no XOFF; another took 1.4 s. |
+| The IC-9700's XOFF hold through the repeater, again | Its chat line (2 overs) went out at 58 s and 73 s: the second over was held 14 s. The resend took 30 s to be accepted. |
+
+**A receipt lost to a collision.** The IC-9700's line was 261 B in 2 overs. The laptop rebuilt it from the first over alone: 173 B is about 8 of the frame's 12 packets, and any 6 rebuild it and queued the receipt at 65 s, in the gap the IC-9700's XOFF hold left. The TM-D750 took the receipt at 73.7 s, exactly when the IC-9700's second over went out. The IC-9700 heard 19 B of garbage and a header with blank call signs. Its resend (120–150 s) drew a second receipt, which arrived at 153.5 s.
+
+The small bursts the IC-9700 receives about 1 s after each of its own overs (5–19 B) are its own transmission's tail from the repeater, which relays about 1.2 s behind.
+
+**Fixed in 0.3.11:** a radio port doesn't start a transmission while another station's error-corrected frame has overs to come. The decoder knows each frame's packet count, and the sender sends packets in index order, so a frame whose last packet hasn't arrived has more coming. The port waits for it, or for 30 s after the frame's latest packet, shown as **Another station is still sending**. Frames this station sent itself, heard back from the repeater, don't count.
+
+**Next:** R1 from the forest again with the TM-D750 in Data mode. The bench tests in [bench-tests-tmd750.md](bench-tests-tmd750.md) are partly answered: K1 to K3 (receives slow data, sends only in Data mode) and the receive half of K4.

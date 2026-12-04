@@ -17,4 +17,4 @@ pub mod gf;
 pub mod rs;
 pub mod sim;
 
-pub use codec::{encode, encode_packets, max_frame, Decoder, Params, Stats};
+pub use codec::{encode, encode_packets, group, max_frame, Decoder, Params, Stats};

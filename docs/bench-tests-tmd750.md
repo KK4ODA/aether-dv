@@ -2,6 +2,8 @@
 
 For Aether DV **0.3.10 or later** (it raises DTR on Kenwood ports on Windows too). Four tests, about an hour.
 
+**Partly answered on air on 2026-12-04** ([bench-results.md](bench-results.md)): the TM-D750 receives slow data (K2) and sends computer data only in Data mode (K3), and an IC-9700 with Fast Data off decodes its Data mode overs (K4, one direction). K1 to K4 are still useful on simplex, for files and for the Data mode off/on details.
+
 The TM-D750 manual describes the same data menus as the TH-D74 and TH-D75: Menu 614 (Data TX End Timing), 618 (Data Frame Output) and 985 (PC input/output for DV/DR). It describes sending data from a computer only in **Data mode**, on its Fast Data page (p. 107). The TH-D74 is reported to receive slow data but send only Fast Data. These tests find out whether the TM-D750 does the same.
 
 | Test | Question | ID |
