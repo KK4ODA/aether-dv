@@ -8,6 +8,7 @@
 //! max_incoming_kib = 4096          # optional; largest incoming transfer (compressed)
 //! capture = false                  # optional; capture every port's traffic from start
 //! capture_dir = "captures"         # optional; default "captures" next to the DB
+//! receipt_wait_s = 45              # optional; wait for a chat receipt before resending
 //!
 //! [position]                       # optional; sent only when you ask
 //! lat = 33.749
@@ -63,6 +64,10 @@ pub struct Config {
     pub capture: bool,
     /// Where captures and support bundles go.
     pub capture_dir: Option<PathBuf>,
+    /// How long to wait for an Aether DV station's chat receipt, after
+    /// our transmission ends, before sending the line again (ADR-0011).
+    #[serde(default = "default_receipt_wait")]
+    pub receipt_wait_s: u64,
     /// This station's fixed position, sent only on request
     /// (`stations.sendPosition`); there is no automatic beacon.
     pub position: Option<PositionConfig>,
@@ -285,6 +290,9 @@ fn default_baud() -> u32 {
 fn default_mode() -> String {
     "slow".into()
 }
+fn default_receipt_wait() -> u64 {
+    45
+}
 fn default_link() -> String {
     "ecc".into()
 }
@@ -342,6 +350,11 @@ impl Config {
                     "position: symbol must be 2 characters (table + code)".into(),
                 ));
             }
+        }
+        if !(5..=600).contains(&c.receipt_wait_s) {
+            return Err(ConfigError::Invalid(
+                "receipt_wait_s must be 5 to 600".into(),
+            ));
         }
         for p in &c.ports {
             if let PortConfig::Serial {

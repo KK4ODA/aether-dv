@@ -450,6 +450,116 @@ mod serial {
         assert!((got.data["lat"].as_f64().unwrap() - 45.484166).abs() < 1e-4);
     }
 
+    /// Chat receipts between Aether DV stations (ADR-0011). The radio plays
+    /// W4AET, an Aether DV station sending error-corrected frames.
+    #[tokio::test]
+    async fn chat_receipts_resends_and_duplicates_over_a_pty_radio() {
+        use aether_fec::{encode, Decoder, Params};
+        let pty = openpty(None, None).unwrap();
+        let slave = ttyname(pty.slave.as_fd()).unwrap();
+        let mut radio = File::from(pty.master);
+        let cfg = Config::parse(&format!(
+            "callsign = \"KK4ODA\"\nreceipt_wait_s = 5\n[[port]]\nkind = \"serial\"\nname = \"rf\"\npath = \"{}\"\nprofile = \"test-pty\"\n",
+            slave.display()
+        ))
+        .unwrap();
+        let h = engine::start(&cfg).unwrap();
+        let mut ev = h.events.subscribe();
+        wait_for(&mut ev, "serial ready", |e| {
+            e.topic == "port.state" && e.data["state"] == "ready"
+        })
+        .await;
+        // Frames the engine transmits, as W4AET's radio decodes them.
+        let (ftx, frx) = std::sync::mpsc::channel::<Frame>();
+        let mut rd = radio.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let mut fec = Decoder::new(&Params::DEFAULT);
+            let start = std::time::Instant::now();
+            let mut buf = [0u8; 512];
+            while let Ok(n) = rd.read(&mut buf) {
+                if n == 0 {
+                    return;
+                }
+                for raw in fec.feed(&buf[..n], start.elapsed().as_millis() as i64) {
+                    if ftx.send(Frame::decode(&raw).unwrap()).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        let frx = std::sync::Arc::new(std::sync::Mutex::new(frx));
+        // The next frame of `kind` (0: chat text, 0x41: receipt).
+        let next = move |kind: u8| {
+            let frx = frx.clone();
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let frx = frx.lock().unwrap();
+                    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                    loop {
+                        let left = deadline.saturating_duration_since(std::time::Instant::now());
+                        let f = frx.recv_timeout(left).expect("a frame from the engine");
+                        if f.kind == kind {
+                            return f;
+                        }
+                    }
+                })
+                .await
+                .unwrap()
+            }
+        };
+        let ecc = |f: Frame| encode(&f.encode(PayloadEncoding::Never).unwrap(), &Params::DEFAULT);
+
+        // A line asking for a receipt is answered, and shown once though it
+        // arrives twice (our first receipt was "lost").
+        let line = Frame::new(7, 1, 0, "W4AET", "KK4ODA", b"QSL?".to_vec());
+        radio.write_all(&ecc(line.clone())).unwrap();
+        wait_for(&mut ev, "line in", |e| {
+            e.topic == "chat.line" && e.data["body"] == "QSL?"
+        })
+        .await;
+        let r = next(0x41).await;
+        assert_eq!(
+            (r.seq, r.dst.as_slice(), r.src.as_slice()),
+            (7, b"W4AET".as_slice(), b"KK4ODA".as_slice())
+        );
+        radio.write_all(&ecc(line)).unwrap();
+        let r = next(0x41).await;
+        assert_eq!(r.seq, 7, "the copy is answered again");
+        while let Ok(e) = ev.try_recv() {
+            assert!(
+                !(e.topic == "chat.line" && e.data["body"] == "QSL?"),
+                "a resent line is shown once"
+            );
+        }
+
+        // Our line asks for a receipt; without one it goes out again with
+        // the same seq, and the receipt then marks it delivered.
+        let sent = ask(&h, |reply| Cmd::ChatSend {
+            port: "rf".into(),
+            dst: "W4AET".into(),
+            body: "73".into(),
+            reply,
+        })
+        .await
+        .unwrap();
+        assert_eq!(sent["receipt"], "waiting");
+        let first = next(0).await;
+        assert_eq!(first.payload, b"73");
+        assert_ne!(first.seq, 0);
+        let again = next(0).await;
+        assert_eq!(
+            (again.seq, again.payload.as_slice()),
+            (first.seq, b"73".as_slice())
+        );
+        let receipt = Frame::new(first.seq, 1, 0x41, "W4AET", "KK4ODA", Vec::new());
+        radio.write_all(&ecc(receipt)).unwrap();
+        let done = wait_for(&mut ev, "delivered", |e| {
+            e.topic == "chat.line" && e.data["id"] == sent["id"] && e.data["receipt"] == "delivered"
+        })
+        .await;
+        assert!(done.data["receiptAt"].is_i64());
+    }
+
     #[tokio::test]
     async fn engine_talks_to_a_pty_radio_and_detects_unplug() {
         let pty = openpty(None, None).unwrap();

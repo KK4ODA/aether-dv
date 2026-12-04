@@ -24,6 +24,9 @@ pub enum PortCmd {
         bytes: Vec<u8>,
         priority: Priority,
         token: Option<i64>,
+        /// Send in this form whatever the port's setting (chat receipts
+        /// always go error-corrected).
+        link: Option<LinkMode>,
     },
     /// A channel-sense source reports the channel (`None` = clear).
     Channel {
@@ -121,6 +124,7 @@ fn deliver_ecc(
             Ok(frame) => out.push(PortEvt::Frame {
                 port: port.into(),
                 frame,
+                ecc: true,
             }),
             Err(e) => tap.note(&format!("error-corrected frame did not parse: {e}")),
         }
@@ -162,6 +166,9 @@ pub enum PortEvt {
     Frame {
         port: String,
         frame: Frame,
+        /// It arrived error-corrected, so the sender runs Aether DV with
+        /// error-corrected frames (ADR-0010).
+        ecc: bool,
     },
     Outside {
         port: String,
@@ -218,6 +225,7 @@ fn deliver(port: &str, d: &mut Deframer, bytes: &[u8], out: &mut Vec<PortEvt>) {
             Event::Frame { frame, .. } => out.push(PortEvt::Frame {
                 port: port.into(),
                 frame,
+                ecc: false,
             }),
             Event::Outside(b) => out.push(PortEvt::Outside {
                 port: port.into(),
@@ -1077,8 +1085,8 @@ pub async fn run_serial(
                 },
                 c = cmd.recv() => match c {
                     None => return,
-                    Some(PortCmd::Send { bytes, priority, token }) => {
-                        let items = match link {
+                    Some(PortCmd::Send { bytes, priority, token, link: force }) => {
+                        let items = match force.unwrap_or(link) {
                             LinkMode::Ecc => ecc_items(&bytes, cap_of(&piece_bytes)).unwrap_or_else(|| {
                                 p.tap.note("frame sent as D-RATS: not one envelope, or too big to error-correct");
                                 vec![bytes]

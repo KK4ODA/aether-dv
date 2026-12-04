@@ -61,4 +61,4 @@ Small packets win: a packet that loses two slow-data blocks can't be restored, a
 ## Alternatives considered
 - **Send each D-RATS frame several times.** Five copies take the air time of one error-corrected frame. At 0.5% bit errors they get a chat line through 23% of the time (1 - 0.95^5); at 1%, almost never.
 - **Larger packets with more parity** (the table): fewer bytes per frame at 0.5%, far worse at 1% and above.
-- **A link-layer acknowledgement and resend for chat.** Still worth doing (phase 2), but a resend fails as often as the first try when every frame is damaged.
+- **A link-layer acknowledgement and resend for chat, alone.** A resend fails as often as the first try when every frame is damaged. Receipts and resends now come on top of error-corrected frames ([ADR-0011](0011-chat-receipts.md)).
