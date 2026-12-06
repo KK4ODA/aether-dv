@@ -25,6 +25,94 @@ function h(tag, attrs, ...kids) {
   return e;
 }
 
+// Draggable dividers between panes. Each pane's size is a CSS variable on
+// the page, remembered per computer. `end`: the pane is on the right (or
+// bottom) of its divider. Double-click or Enter puts the default back.
+const SPLITS = {
+  rail: { v: '--rail-w', end: false, min: 120, max: 320, dflt: 172, label: 'Width of the section list' },
+  chatSide: { v: '--chat-side-w', end: true, min: 160, max: 640, dflt: 300, label: 'Width of the Heard and Waiting to send panel' },
+  msgList: { v: '--msg-list-w', end: false, min: 180, max: 640, dflt: 300, label: 'Width of the message list' },
+  msgSide: { v: '--msg-side-w', end: true, min: 200, max: 640, dflt: 340, label: 'Width of the delivery panel' },
+  guidesList: { v: '--guides-list-w', end: false, min: 180, max: 560, dflt: 280, label: 'Width of the radio list' },
+};
+const splitKey = (name) => `aether.split.${name}`;
+
+function setSplit(name, px, save) {
+  const c = SPLITS[name];
+  const n = Math.round(Math.min(c.max, Math.max(c.min, px)));
+  document.documentElement.style.setProperty(c.v, `${n}px`);
+  if (save) {
+    try { localStorage.setItem(splitKey(name), String(n)); } catch { /* per-computer convenience */ }
+  }
+  return n;
+}
+
+function splitSize(name) {
+  const c = SPLITS[name];
+  return parseInt(getComputedStyle(document.documentElement).getPropertyValue(c.v), 10) || c.dflt;
+}
+
+function restoreSplits() {
+  for (const name of Object.keys(SPLITS)) {
+    let v = null;
+    try { v = Number(localStorage.getItem(splitKey(name))) || null; } catch { /* none */ }
+    if (v) setSplit(name, v, false);
+  }
+}
+
+function resetSplit(name) {
+  document.documentElement.style.removeProperty(SPLITS[name].v);
+  try { localStorage.removeItem(splitKey(name)); } catch { /* none */ }
+}
+
+// A divider for pane `name`, placed in the pane's grid container (which is
+// position: relative).
+function splitter(name) {
+  const c = SPLITS[name];
+  const el = h('div', {
+    class: 'split', role: 'separator', tabindex: 0, 'aria-orientation': 'vertical',
+    'aria-label': c.label, 'aria-valuemin': c.min, 'aria-valuemax': c.max,
+    title: 'Drag to resize. Double-click to reset.',
+    style: `${c.end ? 'right' : 'left'}: calc(var(${c.v}, ${c.dflt}px) - 3px)`,
+  });
+  const show = () => el.setAttribute('aria-valuenow', String(splitSize(name)));
+  show();
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    const box = el.parentElement.getBoundingClientRect();
+    document.body.classList.add('resizing');
+    const move = (m) => {
+      setSplit(name, c.end ? box.right - m.clientX : m.clientX - box.left, false);
+      show();
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      document.body.classList.remove('resizing');
+      setSplit(name, splitSize(name), true);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up, { once: true });
+    el.addEventListener('pointercancel', up, { once: true });
+  });
+  el.addEventListener('dblclick', () => { resetSplit(name); show(); });
+  el.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 64 : 16;
+    const grow = c.end ? 'ArrowLeft' : 'ArrowRight';
+    const shrink = c.end ? 'ArrowRight' : 'ArrowLeft';
+    if (e.key === grow) setSplit(name, splitSize(name) + step, true);
+    else if (e.key === shrink) setSplit(name, splitSize(name) - step, true);
+    else if (e.key === 'Home') setSplit(name, c.min, true);
+    else if (e.key === 'End') setSplit(name, c.max, true);
+    else if (e.key === 'Enter') resetSplit(name);
+    else return;
+    e.preventDefault();
+    show();
+  });
+  return el;
+}
+
 // Replace an element's children, flattening nested lists and skipping empty
 // entries the way h() does (DOM replaceChildren would print them as text).
 function fill(el, ...kids) {
@@ -887,7 +975,7 @@ function buildChat() {
     if (picker.files && picker.files[0]) offerFile(picker.files[0]);
     picker.value = '';
   });
-  const view = h('div', { class: 'chat' },
+  const view = h('div', { class: 'chat' }, splitter('chatSide'),
     h('section', { class: 'convo', 'aria-labelledby': 'chan-title' },
       h('div', { class: 'pane-head' }, h('h1', { id: 'chan-title' }), h('span', { id: 'chan-tag' }),
         h('span', { id: 'cleared-note', class: 'faint' }),
@@ -1291,7 +1379,7 @@ async function renderMessages(main) {
         h('div', { class: 'r3' }, stBadge(m.state)))) : [h('li', { class: 'faint' }, 'No messages here')])));
   const doc = h('section', { class: 'doc', 'aria-label': 'Message' });
   const delivery = h('aside', { class: 'delivery', 'aria-label': 'Delivery' });
-  main.replaceChildren(h('div', { class: 'msgview' }, list, doc, delivery));
+  main.replaceChildren(h('div', { class: 'msgview' }, list, doc, delivery, splitter('msgList'), splitter('msgSide')));
   if (S.composing) {
     doc.replaceChildren(composeForm());
     return;
@@ -2029,7 +2117,7 @@ function renderRadios(main) {
           r.url ? h('a', { href: r.url, rel: 'noopener', onclick: (e) => { e.preventDefault(); openLink(r.url); } }, 'Original post') : null)))
         : h('p', { class: 'faint' }, 'No reports yet. If you use this radio with Aether DV or D-RATS, share what worked.'));
   }
-  main.replaceChildren(h('div', { class: 'guides' },
+  main.replaceChildren(h('div', { class: 'guides' }, splitter('guidesList'),
     h('nav', { class: 'gnav', 'aria-label': 'Radio setup' }, h('div', { class: 'pane-head' }, h('h1', {}, 'Radio setup')), tree),
     h('section', { class: 'doc', 'aria-live': 'polite' }, detail)));
 }
@@ -2149,4 +2237,6 @@ document.addEventListener('keydown', (e) => {
 route();
 // The connect screen needs the app information (bundled engine or not), so
 // fetch it before the first connection attempt.
+restoreSplits();
+$('#app').append(splitter('rail'));
 Shell.init().finally(() => Engine.connect());
