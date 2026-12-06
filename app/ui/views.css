@@ -1,5 +1,5 @@
 /* Screen styles, from design/mockups/src (chat, message, transfers), plus live-app additions at the end. */
-.chat { display: grid; grid-template-columns: 1fr 300px; height: 100%; }
+.chat { display: grid; grid-template-columns: minmax(0, 1fr) var(--chat-side-w, 300px); height: 100%; position: relative; }
 .convo { display: grid; grid-template-rows: 44px auto 1fr auto; min-height: 0; border-right: 1px solid var(--line-hair); }
 .channels { display: flex; gap: 0; padding: 0 var(--s5); border-bottom: 1px solid var(--line-hair); margin: 0; list-style: none; }
 .channels a { display: inline-flex; align-items: center; gap: var(--s3); height: 34px; padding: 0 var(--s4); color: var(--text-2);
@@ -37,7 +37,7 @@ aside h2 { font-size: var(--fs-md); font-weight: 600; margin: 0; padding: var(--
 .bar { height: 4px; background: var(--bg-select); border-radius: 2px; overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--text-2); }
 .q2 { display: flex; justify-content: space-between; font-size: var(--fs-sm); color: var(--text-2); }
-.msgview { display: grid; grid-template-columns: 300px 1fr 340px; height: 100%; }
+.msgview { display: grid; grid-template-columns: var(--msg-list-w, 300px) minmax(0, 1fr) var(--msg-side-w, 340px); height: 100%; position: relative; }
 .list { border-right: 1px solid var(--line-hair); overflow: auto; }
 .folders { display: flex; gap: var(--s2); padding: var(--s3) var(--s5); border-bottom: 1px solid var(--line-hair); flex-wrap: wrap; }
 .folders a { color: var(--text-2); text-decoration: none; padding: 2px 8px; border-radius: var(--r-md); font-size: var(--fs-sm); }
@@ -144,7 +144,7 @@ textarea.field { height: auto; min-height: 120px; padding: var(--s3); resize: ve
 .update .acts { display: flex; gap: var(--s3); }
 
 /* radio setup */
-.guides { display: grid; grid-template-columns: 280px 1fr; height: 100%; }
+.guides { display: grid; grid-template-columns: var(--guides-list-w, 280px) minmax(0, 1fr); height: 100%; position: relative; }
 .gnav { border-right: 1px solid var(--line-hair); overflow: auto; }
 .gtree, .gtree ul { list-style: none; margin: 0; padding: 0; }
 .gtree { padding: var(--s3) 0; }
@@ -233,3 +233,13 @@ aside .hint { font-size: var(--fs-xs); padding: 0 var(--s5); margin: calc(-1 * v
 .sheet > .acts { display: flex; gap: var(--s3); padding: var(--s4) var(--s5); }
 .line .meta .btn.quiet { padding: 0 var(--s2); height: auto; font-size: var(--fs-sm); }
 .sheet section select { background: var(--bg-sunken); color: var(--text-1); border: 1px solid var(--line-control); border-radius: var(--r-md); height: 28px; font: inherit; padding: 0 6px; margin-left: var(--s2); }
+
+/* Pane dividers (drag, arrow keys, double-click to reset). Out of the grid
+   flow: each sits on its pane's edge over the hairline border. */
+.split { position: absolute; top: 0; bottom: 0; width: 7px; z-index: 5; cursor: col-resize; touch-action: none; }
+.split::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent;
+  transition: background var(--t-base); }
+.split:hover::after, .split:focus-visible::after, .resizing .split::after { background: var(--line-control); }
+.split:focus-visible { outline: none; }
+.split:focus-visible::after { width: 2px; background: var(--focus); }
+body.resizing { cursor: col-resize; user-select: none; }

@@ -14,7 +14,7 @@ body {
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 button { font: inherit; color: inherit; }
 
-.app { display: grid; height: 100vh; grid-template-columns: 172px 1fr; grid-template-rows: 52px 1fr 30px;
+.app { display: grid; height: 100vh; position: relative; grid-template-columns: var(--rail-w, 172px) minmax(0, 1fr); grid-template-rows: 52px 1fr 30px;
   grid-template-areas: "brand strip" "rail main" "rail drawer"; }
 
 /* ---- brand + transport strip (the one bold element) ---- */
