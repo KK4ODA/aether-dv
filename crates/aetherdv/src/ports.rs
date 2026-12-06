@@ -1158,9 +1158,14 @@ pub async fn run_serial(
                         sched.on_rx(t);
                         let mut out = Vec::new();
                         deliver(&p.name, &mut deframer, &b, &mut out);
+                        let packets = ecc.stats.packets;
                         let fixed = ecc.feed(&b, t as i64);
                         deliver_ecc(&p.name, &ecc, fixed, &p.tap, &mut out);
-                        if out.iter().any(|e| matches!(e, PortEvt::Frame { .. })) {
+                        // Packets count as data even when they complete no
+                        // new frame (a resent copy, or the parity overs).
+                        if ecc.stats.packets > packets
+                            || out.iter().any(|e| matches!(e, PortEvt::Frame { .. }))
+                        {
                             sched.on_frame(t);
                         }
                         if p.infer_voice {

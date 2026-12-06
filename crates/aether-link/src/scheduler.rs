@@ -294,6 +294,12 @@ pub struct Scheduler {
 const FRAME_BEFORE_VOICE_MS: Millis = 300;
 /// How long after the radio's clear report a frame may complete.
 const FRAME_AFTER_VOICE_MS: Millis = 1_500;
+/// A "voice" report this short, this soon after another station's data,
+/// is the rest of that station's transmission. The IC-9700 reported each
+/// TM-D750 Fast Data over as voice, including second overs that left no
+/// bytes on its data port (WX4GPB C, 2026-12-06); voice users talk longer.
+const SHORT_VOICE_MS: Millis = 1_000;
+const AFTER_DATA_MS: Millis = 20_000;
 
 impl Scheduler {
     pub fn new(profile: ModeProfile, seed: u64) -> Self {
@@ -392,7 +398,10 @@ impl Scheduler {
             self.cleared = Some((was, now));
         }
         if self.busy == Some(Busy::Voice) && busy != Some(Busy::Voice) {
-            if self.frames_since(self.voice_start.unwrap_or(now)) {
+            let start = self.voice_start.unwrap_or(now);
+            let short_after_data = now.saturating_sub(start) <= SHORT_VOICE_MS
+                && self.last_frame.is_some_and(|f| start <= f + AFTER_DATA_MS);
+            if self.frames_since(start) || short_after_data {
                 // Another station's data: Icom radios report it as voice
                 // (bench Test 5). No voice gap after it.
                 if let Some((Busy::Voice, at)) = self.cleared {
@@ -408,9 +417,11 @@ impl Scheduler {
         }
     }
 
-    /// A complete data frame arrived. If the radio called the transmission
-    /// voice and it ended moments ago, it was data after all: drop the
-    /// voice gap (the frame's end can follow the radio's clear report).
+    /// Data arrived: a complete frame, or error-corrected packets (also
+    /// repeated copies and parity packets, which complete no new frame).
+    /// If the radio called the transmission voice and it ended moments ago,
+    /// it was data after all: drop the voice gap (the data can follow the
+    /// radio's clear report).
     pub fn on_frame(&mut self, now: Millis) {
         self.last_frame = Some(now);
         if let Some(end) = self.voice_end {
@@ -1032,6 +1043,38 @@ mod tests {
         s.enqueue(Priority::Chat, item(1, 40));
         assert!(s.poll(15_999).is_none(), "voice gap");
         assert!(s.poll(16_000).is_some());
+    }
+
+    #[test]
+    fn a_short_voice_report_after_data_is_that_stations_next_over() {
+        // The IC-9700 reported a TM-D750's second Fast Data over as 0.3 s
+        // of voice, with no bytes on its data port (2026-12-06).
+        let mut s = Scheduler::new(repeater(true), 1);
+        s.set_sensed(true);
+        s.on_channel(0, Some(Busy::Voice));
+        s.on_frame(400);
+        s.on_channel(800, None);
+        s.on_channel(3_600, Some(Busy::Voice));
+        s.on_channel(3_900, None);
+        s.enqueue(Priority::Chat, item(1, 40));
+        assert!(s.poll(5_399).is_none(), "holdoff still applies");
+        assert!(s.poll(5_400).is_some(), "no 10 s voice gap");
+        // A longer voice over keeps the gap, even right after data.
+        let mut s = Scheduler::new(repeater(true), 1);
+        s.set_sensed(true);
+        s.on_frame(0);
+        s.on_channel(3_000, Some(Busy::Voice));
+        s.on_channel(4_500, None);
+        s.enqueue(Priority::Chat, item(1, 40));
+        assert!(s.poll(14_499).is_none(), "voice gap");
+        // So does a short one long after the data.
+        let mut s = Scheduler::new(repeater(true), 1);
+        s.set_sensed(true);
+        s.on_frame(0);
+        s.on_channel(30_000, Some(Busy::Voice));
+        s.on_channel(30_300, None);
+        s.enqueue(Priority::Chat, item(1, 40));
+        assert!(s.poll(40_299).is_none(), "voice gap");
     }
 
     #[test]

@@ -235,7 +235,15 @@ fn default_files_dir(callsign: &str, db: Option<&std::path::Path>) -> PathBuf {
 /// and 512 B on Fast Data (SM-4); every choice stays within the legacy
 /// 4 KiB in-flight cap. The RTO starts near the legacy 12 s floor on RF so a
 /// lost offer is re-polled before a D-RATS receiver's ~20 s start wait ends.
-pub fn arq_config(path_kind: &str) -> SenderConfig {
+///
+/// Through a repeater (`repeater`), answers take far longer: on 2026-12-06
+/// through WX4GPB C the IC-9700 answered a file offer about a minute
+/// later (voice holds, waits for the rest of incoming frames, and its radio
+/// holding writes for 38 s). A 12 s RTO sent the offer 4 times and the
+/// acknowledgement request 3 times, each drawing another answer. There the
+/// RTO starts at 60 s, which also sets the session request waits
+/// (`xfer::ctl_wait`).
+pub fn arq_config(path_kind: &str, repeater: bool) -> SenderConfig {
     let mut c = SenderConfig::legacy_defaults();
     match path_kind {
         "internet" => {
@@ -268,8 +276,15 @@ pub fn arq_config(path_kind: &str) -> SenderConfig {
             c.per_over_ms = 1_300;
         }
     }
+    if repeater && path_kind != "internet" {
+        c.rto_initial = REPEATER_RTO_MS;
+        c.rto_max = c.rto_max.max(2 * REPEATER_RTO_MS);
+    }
     c
 }
+
+/// First wait for an answer through a repeater (see [`arq_config`]).
+pub const REPEATER_RTO_MS: u64 = 60_000;
 
 /// Per-transfer bookkeeping the pure state machine doesn't need.
 struct XferMeta {
@@ -464,14 +479,8 @@ impl Engine {
                     self.apply(eff).await;
                 }
                 if !looped {
-                    let path_kind = self
-                        .ports
-                        .get(&port)
-                        .map(|p| p.path_kind)
-                        .unwrap_or("rf_slow");
-                    let effs = self
-                        .xfers
-                        .on_frame(now, &port, &frame, || arq_config(path_kind));
+                    let cfg = self.port_arq_config(&port);
+                    let effs = self.xfers.on_frame(now, &port, &frame, || cfg);
                     self.apply_xfer(effs).await;
                 }
             }
@@ -940,6 +949,16 @@ impl Engine {
         self.started.elapsed().as_millis() as u64
     }
 
+    /// Transfer timers for a port: by its path, and longer through a
+    /// repeater or reflector.
+    fn port_arq_config(&self, port: &str) -> SenderConfig {
+        let p = self.ports.get(port);
+        let repeater = p
+            .and_then(|p| p.link.as_ref())
+            .is_some_and(|l| l.guard.route.scope != crate::route::Scope::Direct);
+        arq_config(p.map_or("rf_slow", |p| p.path_kind), repeater)
+    }
+
     /// An outgoing chat line changed state: republish the whole line
     /// (`chat.line` consumers upsert by id).
     fn chat_state(&mut self, id: i64, state: &str, reason: Option<String>) {
@@ -1151,7 +1170,7 @@ impl Engine {
         message_id: Option<String>,
     ) -> Result<Value, ApiError> {
         let peer = self.check_peer(port, peer)?;
-        let cfg = arq_config(self.ports[port].path_kind);
+        let cfg = self.port_arq_config(port);
         let now = self.now();
         let (key, effs) = self
             .xfers
