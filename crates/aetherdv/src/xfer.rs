@@ -183,6 +183,21 @@ struct Xfer {
     last_snapshot: Option<Snapshot>,
 }
 
+/// Wait before session request `attempt` (1 = the first) is sent again,
+/// or the close is. control.py waits 5 s, then 15 s per attempt; the first
+/// wait is a little longer here to cover a slow DV round trip. A path with
+/// a longer first RTO (through a repeater, `engine::arq_config`) waits that
+/// long every time.
+fn ctl_wait(cfg: &SenderConfig, attempt: u32) -> Millis {
+    if cfg.rto_initial > 15_000 {
+        cfg.rto_initial
+    } else if attempt == 1 {
+        8_000
+    } else {
+        15_000
+    }
+}
+
 fn zlib(data: &[u8]) -> Vec<u8> {
     let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
     e.write_all(data).expect("in-memory write");
@@ -540,10 +555,7 @@ impl Transfers {
                         ));
                     } else {
                         x.ctl_attempts += 1;
-                        // control.py waits 5 s, then 15 s per attempt; the
-                        // first wait is a little longer here to cover a slow
-                        // DV round trip.
-                        x.ctl_deadline = now + if x.ctl_attempts == 1 { 8_000 } else { 15_000 };
+                        x.ctl_deadline = now + ctl_wait(&x.cfg, x.ctl_attempts);
                         let f = Frame::new(
                             0,
                             id::CONTROL,
@@ -567,7 +579,7 @@ impl Transfers {
                         });
                     } else {
                         x.ctl_attempts += 1;
-                        x.ctl_deadline = now + 15_000;
+                        x.ctl_deadline = now + ctl_wait(&x.cfg, x.ctl_attempts);
                         let f = Frame::new(
                             0,
                             id::CONTROL,
@@ -614,7 +626,7 @@ impl Transfers {
                 // as soon as `write` returns).
                 x.phase = Phase::Closing;
                 x.ctl_attempts = 1;
-                x.ctl_deadline = now + 15_000;
+                x.ctl_deadline = now + ctl_wait(&x.cfg, 2);
                 let f = Frame::new(
                     0,
                     id::CONTROL,
@@ -1331,6 +1343,59 @@ mod tests {
         }
         assert_eq!(sent, 10);
         assert_eq!(last.unwrap().state, "failed");
+    }
+
+    #[test]
+    fn session_requests_wait_longer_through_a_repeater() {
+        // Direct: 8 s, then 15 s (control.py's rhythm).
+        let direct = crate::engine::arq_config("rf_fast", false);
+        assert_eq!(direct.rto_initial, 12_000);
+        assert_eq!(
+            (ctl_wait(&direct, 1), ctl_wait(&direct, 2)),
+            (8_000, 15_000)
+        );
+        // Through a repeater: a minute each time, and the RTO with it.
+        let rpt = crate::engine::arq_config("rf_fast", true);
+        assert_eq!(rpt.rto_initial, crate::engine::REPEATER_RTO_MS);
+        assert!(rpt.rto_max >= 2 * crate::engine::REPEATER_RTO_MS);
+        assert_eq!((ctl_wait(&rpt, 1), ctl_wait(&rpt, 2)), (60_000, 60_000));
+        // The Internet has no repeater.
+        assert_eq!(
+            crate::engine::arq_config("internet", true).rto_initial,
+            5_000
+        );
+        // An offer through a repeater goes once in the first minute.
+        let mut a = Transfers::new("KK4ODA", Limits::default());
+        let (_, first) = a
+            .start_send(
+                0,
+                SendRequest {
+                    port: "rf",
+                    peer: "W4DRS",
+                    class: Class::File,
+                    name: "f",
+                    content: b"x",
+                    cfg: rpt,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            first
+                .iter()
+                .filter(|e| matches!(e, XEffect::Send { .. }))
+                .count(),
+            1
+        );
+        let resent = (1_000..60_000)
+            .step_by(1_000)
+            .flat_map(|t| a.poll(t))
+            .filter(|e| matches!(e, XEffect::Send { .. }))
+            .count();
+        assert_eq!(resent, 0);
+        assert!(a
+            .poll(60_000)
+            .iter()
+            .any(|e| matches!(e, XEffect::Send { .. })));
     }
 
     #[test]

@@ -149,3 +149,20 @@ The small bursts the IC-9700 receives about 1 s after each of its own overs (5â€
 **Fixed in 0.3.11:** a radio port doesn't start a transmission while another station's error-corrected frame has overs to come. The decoder knows each frame's packet count, and the sender sends packets in index order, so a frame whose last packet hasn't arrived has more coming. The port waits for it, or for 30 s after the frame's latest packet, shown as **Another station is still sending**. Frames this station sent itself, heard back from the repeater, don't count.
 
 **Next:** R1 from the forest again with the TM-D750 in Data mode. The bench tests in [bench-tests-tmd750.md](bench-tests-tmd750.md) are partly answered: K1 to K3 (receives slow data, sends only in Data mode) and the receive half of K4.
+
+## 2026-12-06: Fast Data both ways through WX4GPB C, test F1 (0.3.11)
+
+TM-D750 in the forest as KK4ODA-1 (Data mode, `mode = "fast"`, `piece_bytes = 180`) and the IC-9700 at home (Fast Data ON over CI-V, `mode = "fast"`, `piece_bytes = 180`), both DR on WX4GPB C, error-corrected frames, 1 send per chat line. The engines' clocks differ by about 25 s; the logs were aligned on the IC-9700's one-over transmissions.
+
+| Result | Evidence |
+|---|---|
+| The TM-D750 decodes the IC-9700's Fast Data (the open half of K4) | 8 error-corrected frames received from the IC-9700, each burst arriving at once. Chat and receipts worked both ways. |
+| The IC-9700 to TM-D750 direction is noisy, the other is clean | At the TM-D750: 54 of 75 packets corrected, 3 frames rebuilt with parity. At the IC-9700: 5 of 119 corrected, none needed parity. |
+| The TM-D750 holds data before it keys | Write waits 0.2 to 20 s; XOFF held 20 s while it received. A chat line accepted 14.5 s after it was queued got its receipt 115 s after transmission, after the 45 s wait had given up (counted as delivered when it came). |
+| The IC-9700 reports the TM-D750's Fast Data overs as voice | CI-V DV RX status said voice during each over. Second overs (86 B, 45 B) appeared as 0.2 to 0.3 s of "voice" 2 to 4 s after the first, with no bytes on the data port. 33.8 s of voice holds. |
+| The IC-9700 often missed the TM-D750's second over | It heard 1 of 4 second overs of the file offer, rebuilt each copy from the first, and waited 67.4 s in all for the rest. |
+| A 2 KB file did not get through | The offer went 4 times and the acknowledgement request 3 times (12 to 20 s timers). The IC-9700's answers took about a minute (voice holds, waits for the rest of frames, 38 s of XOFF while writing). Its queue grew to 8 overs; the operator cancelled after 140 s with 0 of 192 bytes received. |
+
+**Fixed in 0.3.12:** a "voice" report up to 1 s long within 20 s of another station's data counts as that station's next over, and error-corrected packets that complete no new frame (resent copies, parity overs) count as data too: neither starts a voice hold. Through a repeater, file and form transfers wait 60 s for an answer before asking again (was 8 to 15 s for the session request, 12 s for acknowledgements).
+
+**Next:** F1's file transfer again. Raise `receipt_wait_s` to about 120 on the TM-D750 through the repeater.
