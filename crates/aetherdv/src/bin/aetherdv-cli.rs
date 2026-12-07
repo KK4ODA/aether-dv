@@ -28,6 +28,10 @@
 //!   route PORT confirm            confirm the route (radios without CI-V) or the reflector reach
 //!   route PORT check              read the radio's UR/R1/R2 again (CI-V)
 //!   route PORT apply --confirm    set UR/R1/R2 for the scope (CI-V, allow_set, tested models)
+//!   repeaters PORT                the port's saved repeaters (repeater ports)
+//!   repeaters PORT use|add|remove "CALL M" [repeater|reflector] [NAME]
+//!                                 use, save or remove a repeater; `use` changes
+//!                                 the port's route, then tune the radio to it
 //!   pause PORT [MINUTES]          stop sending on PORT (until resumed, or for MINUTES)
 //!   resume PORT                   send again
 //!   repeater-check PORT           send a short check and report the repeater's acknowledgement
@@ -292,6 +296,45 @@ fn main() {
             };
             print_route(&args[1], &r);
         }
+        "repeaters" if args.len() == 2 || (4..=6).contains(&args.len()) => {
+            let route = match args.get(2).map(String::as_str) {
+                None => c
+                    .call("ports.list", json!({}))
+                    .as_array()
+                    .and_then(|v| v.iter().find(|p| p["id"] == args[1].as_str()).cloned())
+                    .unwrap_or_else(|| die(&format!("no port {}", args[1])))["route"]
+                    .clone(),
+                Some(verb @ ("use" | "add" | "remove")) => {
+                    let method = match verb {
+                        "use" => "ports.useRepeater",
+                        "add" => "ports.saveRepeater",
+                        _ => "ports.removeRepeater",
+                    };
+                    let scope = args.get(4).map_or("repeater", String::as_str);
+                    c.call(
+                        method,
+                        json!({ "id": args[1], "repeater": args[3], "scope": scope, "name": args.get(5) }),
+                    )
+                }
+                Some(_) => die("repeaters PORT [use|add|remove \"CALL M\" [repeater|reflector] [NAME]]"),
+            };
+            match route["saved"]["favorites"].as_array() {
+                None => println!("{}: direct (simplex); saved repeaters need via = \"repeater\" in [port.route]", args[1]),
+                Some(list) => {
+                    for f in list {
+                        println!(
+                            "{} {:<9} {:<9}{}{}",
+                            if f["current"] == true { "*" } else { " " },
+                            f["repeater"].as_str().unwrap_or(""),
+                            f["scope"].as_str().unwrap_or(""),
+                            f["name"].as_str().map(|n| format!(" {n}")).unwrap_or_default(),
+                            if f["configFile"] == true { " (configuration file)" } else { "" },
+                        );
+                    }
+                    println!("route: {}", route["gate"].as_str().unwrap_or("?"));
+                }
+            }
+        }
         "pause" if args.len() == 2 || args.len() == 3 => {
             let minutes = args.get(2).map(|m| m.parse::<u64>().unwrap_or_else(|_| die("MINUTES must be a number")));
             c.call("ports.pause", json!({ "id": args[1], "minutes": minutes }));
@@ -463,6 +506,6 @@ fn main() {
                 }
             }
         }
-        _ => die("usage: aetherdv-cli [--api ADDR] [--token-file PATH] ports|stations|send PORT DST TEXT|history [PORT] [N]|ping PORT CALL|version PORT CALL|send-file PORT CALL PATH [--confirm-reflector]|route PORT [confirm|check|apply --confirm]|pause PORT [MINUTES]|resume PORT|repeater-check PORT|transfers [all]|cancel ID|ics213 CALL SUBJECT MESSAGE|msg-send ID [PORT]|messages [FOLDER]|msg ID|positions [CALL]|send-position PORT [dprs|nmea]|radio-mode PORT [fast|slow --confirm]|capture-start PORT|capture-stop PORT|log [N]|bundle [captures]|test start|mark|finish|status|tail"),
+        _ => die("usage: aetherdv-cli [--api ADDR] [--token-file PATH] ports|stations|send PORT DST TEXT|history [PORT] [N]|ping PORT CALL|version PORT CALL|send-file PORT CALL PATH [--confirm-reflector]|route PORT [confirm|check|apply --confirm]|repeaters PORT [use|add|remove CALL_M [SCOPE] [NAME]]|pause PORT [MINUTES]|resume PORT|repeater-check PORT|transfers [all]|cancel ID|ics213 CALL SUBJECT MESSAGE|msg-send ID [PORT]|messages [FOLDER]|msg ID|positions [CALL]|send-position PORT [dprs|nmea]|radio-mode PORT [fast|slow --confirm]|capture-start PORT|capture-stop PORT|log [N]|bundle [captures]|test start|mark|finish|status|tail"),
     }
 }

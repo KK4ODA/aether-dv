@@ -376,6 +376,15 @@ Tiers depend on capability, not age, and are read from the model profile:
 
 **Mixed nets.** Tier A stations yield to everything they hear. Tier C stations on the same repeater still behave better than D-RATS today, because of the shorter overs, the gaps and the route confirmation.
 
+### 4.12 Saved repeaters (added 2026-12-07)
+
+A port with `via = "repeater"` keeps a list of saved repeaters, each a call sign and module plus a scope (this repeater only, or the linked reflector). The operator picks one in the port's panel (**Repeater**, **Use**), or with `aetherdv-cli repeaters PORT use "W4DOC B"`. Owner decision 2026-12-07: this works the same on every radio, and the app does not tune the radio.
+
+- **What changes.** Only the port's route: the R1 and R2 the engine expects, and the courtesy preset for the scope (the `[port.route]` timing fields still apply). The route guard starts again, so earlier confirmations and readings no longer count, and the port holds until the radio matches. On a tier A radio the CI-V reading opens it once the operator has tuned the radio. On tier C the operator confirms again.
+- **What doesn't.** The radio. CI-V can select a memory channel (`08`) whose contents include UR/R1/R2 (`1A 00`), but it can't pick an entry from the DR repeater list, and route writes still wait for HW-R1. Switching between direct and a repeater stays a configuration-file change, because the port's preset and route checks differ.
+- **Storage.** The list and the choice live in the database (`settings`, key `route.favorites.<port>`). The configuration file's repeater is always on the list. A repeater chosen in the app is kept across restarts until the configuration file's own route changes; then the file wins and the engine logs it.
+- **API.** `ports.useRepeater`, `ports.saveRepeater` and `ports.removeRepeater`; the list is `saved` in the port's route state. The repeater in use can't be removed.
+
 ## 5. User experience
 
 ### 5.1 Port setup: "How do you reach other stations?"

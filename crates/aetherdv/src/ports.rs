@@ -54,6 +54,9 @@ pub enum PortCmd {
     PieceBytes(usize),
     /// How frames go on the air from the next `Send` (radio ports).
     Link(LinkMode),
+    /// Courtesy preset for a new route (the operator chose another
+    /// repeater or scope); the `[port.route]` tuning still applies.
+    Preset(PathPreset),
 }
 
 /// How a radio port puts frames on the air. Received frames are decoded
@@ -700,6 +703,7 @@ struct Persist {
     pause: Option<Option<u64>>,
     sense: ChannelSense,
     infer: VoiceInference,
+    preset: PathPreset,
 }
 
 impl Persist {
@@ -721,6 +725,9 @@ impl Persist {
             PortCmd::RouteHold(h) => tap.event("route_hold", serde_json::json!({ "held": h })),
             PortCmd::Pause(ms) => tap.event("pause", serde_json::json!({ "ms": ms })),
             PortCmd::Resume => tap.event("resume", serde_json::json!({})),
+            PortCmd::Preset(pr) => {
+                tap.event("preset", serde_json::json!({ "preset": format!("{pr:?}") }))
+            }
         }
         match c {
             PortCmd::Send { .. }
@@ -777,6 +784,11 @@ impl Persist {
                     s.resume(now);
                 }
                 false
+            }
+            PortCmd::Preset(pr) => {
+                let changed = self.preset != *pr;
+                self.preset = *pr;
+                changed
             }
         }
     }
@@ -851,9 +863,10 @@ pub async fn run_serial(
         pause: None,
         sense: ChannelSense::default(),
         infer: VoiceInference::default(),
+        preset: p.preset,
     };
     let make_profile =
-        |sense: &ChannelSense| profile_for(&p.mode, p.preset, sense.senses_voice(), &p.tuning);
+        |ps: &Persist| profile_for(&p.mode, ps.preset, ps.sense.senses_voice(), &p.tuning);
     let mut link = p.link;
     let mut next_item = 1u64;
     // Scheduler item -> engine token. An error-corrected frame is several
@@ -939,7 +952,7 @@ pub async fn run_serial(
         let xoff = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (xoff_r, xoff_w, xonxoff) = (xoff.clone(), xoff.clone(), p.xonxoff);
         let piece_shared = piece_bytes.clone();
-        let prof = make_profile(&persist.sense);
+        let prof = make_profile(&persist);
         let on_air_ms = move |len: usize| {
             prof.tail_ms + (len as u64 * 1000) / prof.payload_rate_bps.max(1) as u64
         };
@@ -1024,10 +1037,7 @@ pub async fn run_serial(
             }
         });
         drop(io_tx);
-        let mut sched = Scheduler::new(
-            make_profile(&persist.sense),
-            epoch.elapsed().as_nanos() as u64,
-        );
+        let mut sched = Scheduler::new(make_profile(&persist), epoch.elapsed().as_nanos() as u64);
         persist.restore(&mut sched, now());
         let mut deframer = Deframer::default();
         let mut ecc = aether_fec::Decoder::new(&aether_fec::Params::DEFAULT);
@@ -1252,7 +1262,7 @@ pub async fn run_serial(
                     }
                     Some(other) => {
                         if persist.apply(&other, now(), Some(&mut sched), &p.tap) {
-                            sched.set_profile(make_profile(&persist.sense));
+                            sched.set_profile(make_profile(&persist));
                         }
                     }
                 },

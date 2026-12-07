@@ -2347,6 +2347,158 @@
       ]
     },
     {
+      "name": "ports.useRepeater",
+      "summary": "Use a saved or new repeater on a port routed through a repeater, instead of the configuration file's route. Saves it, discards earlier route confirmations and holds the port until the route check passes (CI-V reading or operator confirmation). The radio is not changed: the operator tunes it. Kept across restarts until the configuration file's route changes. Refused for direct ports.",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Port id"
+          }
+        },
+        {
+          "name": "repeater",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Call sign and module, e.g. \"W4DOC B\""
+          }
+        },
+        {
+          "name": "scope",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "repeater",
+              "reflector"
+            ],
+            "default": "repeater"
+          }
+        }
+      ],
+      "result": {
+        "name": "route",
+        "schema": {
+          "$ref": "#/components/schemas/RouteState"
+        }
+      },
+      "tags": [
+        {
+          "name": "ports"
+        },
+        {
+          "name": "repeater"
+        }
+      ]
+    },
+    {
+      "name": "ports.saveRepeater",
+      "summary": "Save a repeater for a port routed through a repeater, or rename a saved one. Does not change the route.",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Port id"
+          }
+        },
+        {
+          "name": "repeater",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Call sign and module, e.g. \"W4DOC B\""
+          }
+        },
+        {
+          "name": "scope",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "repeater",
+              "reflector"
+            ],
+            "default": "repeater"
+          }
+        },
+        {
+          "name": "name",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "description": "Short label, up to 32 characters"
+          }
+        }
+      ],
+      "result": {
+        "name": "route",
+        "schema": {
+          "$ref": "#/components/schemas/RouteState"
+        }
+      },
+      "tags": [
+        {
+          "name": "ports"
+        },
+        {
+          "name": "repeater"
+        }
+      ]
+    },
+    {
+      "name": "ports.removeRepeater",
+      "summary": "Remove a saved repeater. The one in use can't be removed.",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Port id"
+          }
+        },
+        {
+          "name": "repeater",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Call sign and module, e.g. \"W4DOC B\""
+          }
+        },
+        {
+          "name": "scope",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "repeater",
+              "reflector"
+            ],
+            "default": "repeater"
+          }
+        }
+      ],
+      "result": {
+        "name": "route",
+        "schema": {
+          "$ref": "#/components/schemas/RouteState"
+        }
+      },
+      "tags": [
+        {
+          "name": "ports"
+        },
+        {
+          "name": "repeater"
+        }
+      ]
+    },
+    {
       "name": "ports.pause",
       "summary": "Stop sending on a radio port, until resumed or for a number of minutes. Queued traffic is kept and transfer timers pause.",
       "params": [
@@ -3927,6 +4079,84 @@
               "object",
               "null"
             ]
+          },
+          "saved": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Saved repeaters for a port routed through a repeater (docs/10 §4.12); null for a direct port.",
+            "properties": {
+              "favorites": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "repeater": {
+                      "type": "string",
+                      "description": "Call sign and module, e.g. \"W4DOC B\""
+                    },
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "repeater",
+                        "reflector"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "current": {
+                      "type": "boolean",
+                      "description": "The port's route now"
+                    },
+                    "configFile": {
+                      "type": "boolean",
+                      "description": "The configuration file's [port.route]"
+                    }
+                  },
+                  "required": [
+                    "repeater",
+                    "scope",
+                    "current",
+                    "configFile"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "configRoute": {
+                "type": "object",
+                "properties": {
+                  "repeater": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "chosenInApp": {
+                "type": "boolean",
+                "description": "A repeater chosen in the app replaces the configuration file's route (kept across restarts until the file's route changes)"
+              }
+            },
+            "required": [
+              "favorites",
+              "configRoute",
+              "chosenInApp"
+            ],
+            "additionalProperties": false
+          },
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A note about the radio's settings on a direct port (a gateway in R2)"
           }
         },
         "additionalProperties": false,

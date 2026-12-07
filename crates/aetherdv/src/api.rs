@@ -369,6 +369,33 @@ async fn session(
                 }
                 Err(e) => Err(e),
             },
+            "ports.useRepeater" | "ports.saveRepeater" | "ports.removeRepeater" => {
+                match (s(&params, "id"), s(&params, "repeater")) {
+                    (Ok(port), Ok(repeater)) => {
+                        let scope = opt_s(&params, "scope").unwrap_or_else(|| "repeater".into());
+                        let c = match method.as_str() {
+                            "ports.useRepeater" => RouteCmd::UseRepeater {
+                                port,
+                                repeater,
+                                scope,
+                            },
+                            "ports.saveRepeater" => RouteCmd::SaveRepeater {
+                                port,
+                                repeater,
+                                scope,
+                                name: opt_s(&params, "name"),
+                            },
+                            _ => RouteCmd::RemoveRepeater {
+                                port,
+                                repeater,
+                                scope,
+                            },
+                        };
+                        ask(&engine, |reply| Cmd::Route(c, reply)).await
+                    }
+                    (Err(e), _) | (_, Err(e)) => Err(e),
+                }
+            }
             "ports.readRadioMode" | "ports.setRadioMode" => match s(&params, "id") {
                 Ok(port) => {
                     let set = if method == "ports.setRadioMode" {

@@ -722,6 +722,31 @@ impl Store {
             )
             .optional()
     }
+
+    /// A setting's JSON text, if set.
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT value FROM settings WHERE key=?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+    }
+
+    /// Store a setting; `json` must be valid JSON (the schema checks).
+    pub fn set_setting(&self, key: &str, json: &str, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings(key, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+            params![key, json, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_setting(&self, key: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM settings WHERE key=?1", [key])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -971,5 +996,20 @@ mod tests {
             (latest[1].callsign.as_str(), latest[1].lat),
             ("W4DRS", 34.5)
         );
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let s = Store::open(None).unwrap();
+        assert_eq!(s.setting("a").unwrap(), None);
+        s.set_setting("a", r#"{"x":1}"#, 1).unwrap();
+        s.set_setting("a", r#"{"x":2}"#, 2).unwrap();
+        assert_eq!(s.setting("a").unwrap().as_deref(), Some(r#"{"x":2}"#));
+        assert!(
+            s.set_setting("b", "not json", 3).is_err(),
+            "schema json check"
+        );
+        s.delete_setting("a").unwrap();
+        assert_eq!(s.setting("a").unwrap(), None);
     }
 }

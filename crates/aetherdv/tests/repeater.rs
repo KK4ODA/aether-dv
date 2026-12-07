@@ -948,3 +948,156 @@ async fn a_repeater_port_rereads_the_radio_before_sending_after_a_quiet_spell() 
     .await
     .expect("sent once the radio is right again");
 }
+
+fn use_repeater(
+    repeater: &str,
+    scope: &str,
+) -> impl FnOnce(oneshot::Sender<Result<Value, engine::ApiError>>) -> Cmd {
+    let (repeater, scope) = (repeater.to_string(), scope.to_string());
+    move |reply| {
+        Cmd::Route(
+            RouteCmd::UseRepeater {
+                port: "rf".into(),
+                repeater,
+                scope,
+            },
+            reply,
+        )
+    }
+}
+
+#[tokio::test]
+async fn choosing_another_saved_repeater_holds_until_the_radio_follows() {
+    let r = radio("CQCQCQ", "W4DOC  B", "");
+    let mut b = bench(REPEATER, Some(r.clone())).await;
+    wait_for(&mut b.ev, "route open", |e| {
+        e.topic == "port.route" && e.data["route"]["gate"] == "open"
+    })
+    .await;
+    let saved = route_state(&b).await["saved"].clone();
+    assert_eq!(saved["favorites"][0]["repeater"], "W4DOC B");
+    assert_eq!(saved["favorites"][0]["current"], true);
+    assert_eq!(saved["chosenInApp"], false);
+    // The operator picks another repeater in the app; the radio is still
+    // on the old one, so the port holds.
+    let after = ask(&b.h, use_repeater("wx4gpb c", "repeater"))
+        .await
+        .unwrap();
+    assert_eq!(after["repeater"], "WX4GPB C");
+    assert_eq!(after["saved"]["chosenInApp"], true);
+    assert_eq!(after["saved"]["favorites"][1]["current"], true);
+    let held = wait_for(&mut b.ev, "held for the old repeater", |e| {
+        e.topic == "port.route" && e.data["route"]["gate"] == "held"
+    })
+    .await;
+    assert_eq!(held.data["route"]["code"], "wrong_repeater");
+    chat(&b, "after the switch").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(b.data.sent().is_empty(), "nothing goes out while held");
+    // The operator tunes the radio to the new repeater.
+    {
+        let mut st = r.lock().unwrap();
+        st.r1 = pad("WX4GPB C");
+        st.push.push(aether_civ::frame(
+            0x00,
+            ADDR,
+            &[0x00, 0x00, 0x00, 0x15, 0x45, 0x04],
+        ));
+    }
+    wait_for(&mut b.ev, "route open again", |e| {
+        e.topic == "port.route" && e.data["route"]["gate"] == "open"
+    })
+    .await;
+    b.data
+        .wait_frame("chat on the new repeater", |f| {
+            has_text(f, "after the switch")
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn saved_repeaters_without_civ_need_confirming_again() {
+    let b = bench(REPEATER, None).await;
+    let ok = ask(&b.h, |reply| {
+        Cmd::Route(RouteCmd::Confirm { port: "rf".into() }, reply)
+    })
+    .await
+    .unwrap();
+    assert_eq!(ok["gate"], "open");
+    let ch = ask(&b.h, Cmd::Ports).await.unwrap()[0]["channel"].clone();
+    assert_eq!(ch["airBudgetMs"], 150_000, "repeater preset: {ch}");
+    // Save one with a name, then use it in reflector scope: the earlier
+    // confirmation no longer counts.
+    let saved = ask(&b.h, |reply| {
+        Cmd::Route(
+            RouteCmd::SaveRepeater {
+                port: "rf".into(),
+                repeater: "WX4GPB C".into(),
+                scope: "reflector".into(),
+                name: Some("Home".into()),
+            },
+            reply,
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(saved["saved"]["favorites"][1]["name"], "Home");
+    assert_eq!(saved["gate"], "open", "saving doesn't change the route");
+    let after = ask(&b.h, use_repeater("WX4GPB C", "reflector"))
+        .await
+        .unwrap();
+    assert_eq!(after["scope"], "reflector");
+    assert_eq!(after["gate"], "confirm");
+    assert_eq!(after["required"]["r2"], "WX4GPB G");
+    // The port takes the reflector's courtesy preset (a smaller air-time
+    // budget).
+    let t0 = Instant::now();
+    loop {
+        let ch = ask(&b.h, Cmd::Ports).await.unwrap()[0]["channel"].clone();
+        if ch["airBudgetMs"].as_u64().is_some_and(|ms| ms < 150_000) {
+            break;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "preset unchanged: {ch}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The repeater in use can't be removed; the old one can.
+    let remove = |rpt: &str| {
+        let scope = if rpt.starts_with("WX4GPB") {
+            "reflector"
+        } else {
+            "repeater"
+        };
+        let rpt = rpt.to_string();
+        move |reply| {
+            Cmd::Route(
+                RouteCmd::RemoveRepeater {
+                    port: "rf".into(),
+                    repeater: rpt,
+                    scope: scope.into(),
+                },
+                reply,
+            )
+        }
+    };
+    let e = ask(&b.h, remove("WX4GPB C")).await.unwrap_err();
+    assert!(e.message.contains("in use"), "{}", e.message);
+    let left = ask(&b.h, remove("W4DOC B")).await.unwrap();
+    assert_eq!(left["saved"]["favorites"].as_array().unwrap().len(), 1);
+    let bad = ask(&b.h, use_repeater("W4DOC", "repeater"))
+        .await
+        .unwrap_err();
+    assert!(bad.message.contains("module"), "{}", bad.message);
+}
+
+#[tokio::test]
+async fn a_direct_port_has_no_saved_repeaters() {
+    let b = bench("via = \"direct\"\n", None).await;
+    assert_eq!(route_state(&b).await["saved"], Value::Null);
+    let e = ask(&b.h, use_repeater("W4DOC B", "repeater"))
+        .await
+        .unwrap_err();
+    assert!(e.message.contains("direct"), "{}", e.message);
+}
