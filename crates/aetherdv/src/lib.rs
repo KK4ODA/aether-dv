@@ -21,6 +21,7 @@ pub mod civ;
 pub mod client;
 pub mod config;
 pub mod engine;
+pub mod favorites;
 pub mod inbox;
 pub mod ports;
 pub mod route;

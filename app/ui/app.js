@@ -1588,14 +1588,17 @@ function renderPort() {
   const check = S.checks.get(p.id);
   const paused = c.why === 'paused';
   // Keep keyboard focus on the same control across re-renders.
-  const focused = dlg.contains(document.activeElement) ? document.activeElement.textContent : null;
+  const active = dlg.contains(document.activeElement) ? document.activeElement : null;
+  const focusedId = active && active.id;
+  const focused = active ? (active.getAttribute('aria-label') || active.textContent) : null;
   fill(dlg, ...[
     h('div', { class: 'sheet-head' }, h('h2', { id: 'port-title' }, p.name),
       h('span', { class: 'muted' }, SCOPE_WORDS[r.scope] || ''),
       h('button', { class: 'btn quiet', type: 'button', 'aria-label': 'Close', onclick: () => dlg.close() }, '✕')),
     h('section', {}, h('h3', {}, 'Who receives your data'), h('p', {}, reach),
       r.lastAck ? h('p', { class: 'muted' }, `Repeater last acknowledged us at ${hms(r.lastAck.at)}${r.lastAck.ber ? `, BER ${r.lastAck.ber}` : ''}.`) : null),
-    r.via === 'repeater' ? h('section', {}, h('h3', {}, 'Route'),
+    r.saved ? repeaterSection(p, out) : null,
+    r.via === 'repeater' ? h('section', {}, h('h3', { id: 'route-title', tabindex: -1 }, 'Route'),
       h('p', {}, h('span', { class: `st ${r.gate === 'open' ? 'ok' : r.gate === 'blocked' ? 'fail' : 'pending'}` }, GATE_WORDS[r.gate] || r.gate),
         h('span', { class: 'muted' }, r.source === 'civ' ? ' Read from the radio.' : r.source === 'operator' ? ' Confirmed by you.' : '')),
       ...route,
@@ -1625,10 +1628,74 @@ function renderPort() {
         : h('span', { class: 'st fail' }, check.message)) : null,
       h('div', { class: 'sheet-actions' }, call('diag.repeaterCheck', null, 'Check access'))) : null,
     out].filter(Boolean));
-  if (focused) {
-    const again = [...dlg.querySelectorAll('button, a')].find((b) => b.textContent === focused);
+  const byId = focusedId ? dlg.querySelector(`#${CSS.escape(focusedId)}`) : null;
+  if (byId) {
+    byId.focus();
+  } else if (focused) {
+    const again = [...dlg.querySelectorAll('button, a')].find((b) => (b.getAttribute('aria-label') || b.textContent) === focused);
     if (again) again.focus();
   }
+}
+
+// Saved repeaters (docs/10 §4.12): the app changes only where Aether DV
+// expects the radio to be; the operator tunes the radio to match.
+const RPT_SCOPE_WORDS = { repeater: 'This repeater only', reflector: 'Linked reflector' };
+const rptDraft = { repeater: '', scope: 'repeater', name: '' }; // survives re-renders
+
+function repeaterSection(p, out) {
+  const sv = p.route.saved;
+  const act = (method, f, after, focus) => async () => {
+    out.textContent = '';
+    try {
+      const res = await Engine.call(method, { id: p.id, repeater: f.repeater, scope: f.scope, ...(f.name ? { name: f.name } : {}) });
+      if (res && res.gate) p.route = res;
+      if (after) after();
+      render();
+      // The button that was used is gone: move to what happens next.
+      const next = focus && $(focus);
+      if (next) next.focus();
+    } catch (e) {
+      out.textContent = e.message;
+    }
+  };
+  const label = (f) => `${f.repeater}, ${RPT_SCOPE_WORDS[f.scope].toLowerCase()}`;
+  const rows = sv.favorites.map((f) => h('li', { class: `rpt${f.current ? ' current' : ''}` },
+    h('span', { class: 'call' }, f.repeater),
+    h('span', {}, RPT_SCOPE_WORDS[f.scope]),
+    f.name ? h('span', { class: 'muted' }, f.name) : null,
+    f.configFile ? h('span', { class: 'muted' }, 'Configuration file') : null,
+    h('span', { class: 'rpt-actions' },
+      f.current
+        ? h('span', { class: 'st ok' }, 'In use')
+        : [h('button', { class: 'btn', type: 'button', 'aria-label': `Use ${label(f)}`, onclick: act('ports.useRepeater', f, null, '#route-title') }, 'Use'),
+          h('button', { class: 'btn quiet', type: 'button', 'aria-label': `Remove ${label(f)}`, onclick: act('ports.removeRepeater', f, null, '#rpt-title') }, 'Remove')])));
+  const call = h('input', {
+    id: 'rpt-call', class: 'field call', type: 'text', placeholder: 'W4DOC B', autocomplete: 'off', spellcheck: 'false',
+    value: rptDraft.repeater, oninput: (e) => { rptDraft.repeater = e.target.value; },
+  });
+  const scope = h('select', { id: 'rpt-scope', onchange: (e) => { rptDraft.scope = e.target.value; } },
+    ...Object.entries(RPT_SCOPE_WORDS).map(([v, t]) => h('option', { value: v }, t)));
+  scope.value = rptDraft.scope;
+  const name = h('input', {
+    id: 'rpt-name', class: 'field', type: 'text', maxlength: 32, placeholder: 'Optional', autocomplete: 'off',
+    value: rptDraft.name, oninput: (e) => { rptDraft.name = e.target.value; },
+  });
+  const clear = () => { rptDraft.repeater = ''; rptDraft.name = ''; };
+  const form = h('form', {
+    class: 'rpt-add', onsubmit: (e) => {
+      e.preventDefault();
+      act('ports.saveRepeater', { repeater: rptDraft.repeater, scope: rptDraft.scope, name: rptDraft.name.trim() }, clear)();
+    },
+  },
+  h('label', { for: 'rpt-call' }, 'Call sign and module'), call,
+  h('label', { for: 'rpt-scope' }, 'Sends to'), scope,
+  h('label', { for: 'rpt-name' }, 'Name'), name,
+  h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', type: 'submit' }, 'Save repeater')));
+  return h('section', { 'aria-labelledby': 'rpt-title' }, h('h3', { id: 'rpt-title', tabindex: -1 }, 'Repeater'),
+    h('p', { class: 'muted' }, 'Choosing a repeater here changes where Aether DV expects the radio to be. Then tune the radio to the same repeater: sending waits until the route matches.'),
+    sv.chosenInApp ? h('p', { class: 'muted' }, `Chosen in the app. The configuration file says ${sv.configRoute.repeater}; the app’s choice is kept until the file changes.`) : null,
+    h('ul', { class: 'rpt-list', 'aria-label': 'Saved repeaters' }, ...rows),
+    h('h3', {}, 'Add a repeater'), form);
 }
 
 // Bytes per transmission on DV slow data: the radio holds about one

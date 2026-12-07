@@ -43,3 +43,6 @@ flow = "xonxoff"
 # via = "repeater"
 # repeater = "W4DOC B"
 # scope = "repeater"
+# Other repeaters: save them in the app (port panel, Repeater) and choose one
+# there; then tune the radio to it. The app's choice is kept until the
+# route above changes (docs/10 §4.12).

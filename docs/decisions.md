@@ -14,6 +14,7 @@ Owner decisions that close Phase A open questions. ADRs hold the detail.
 | D9 | 2026-10-29 | Phase B execution | Owner asked to start Phase B and continue unattended; work happens on branch `phase-b` | `docs/phase-b/README.md` |
 | D10 | 2026-10-30 | Repeater operation | Default scope *this repeater*; reflector scope with safeguards; CI-V route writes only with `allow_set` on tested models; air-time budgets 25 % repeater / 10 % reflector per 10 min; radios without CI-V features per `10` §4.11 | ADR-0009 (Accepted), `10` |
 | D8 | 2026-10-29 | First-release forms | **ICS-213 only**; other templates and the form designer deferred | `01`, `08` |
+| D11 | 2026-12-07 | Switching repeaters | Saved repeaters per port, chosen in the app; the app changes only the port's route and the operator tunes the radio, on every radio (no CI-V memory selection for now) | `10` §4.12 |
 
 Still open:
 - ADR-0003/0004/0007 remain *Proposed* until Phase B review; they are technical and need no owner input yet.

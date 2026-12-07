@@ -1281,7 +1281,58 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         .unwrap_or(1);
     let mut ports = HashMap::new();
     let now = unix_ms();
+    let mut start_notes: Vec<(String, String)> = Vec::new();
     for pc in &cfg.ports {
+        // Repeater ports: the repeater chosen in the app, if the
+        // configuration file's route hasn't changed since (docs/10 §4.12).
+        let (route_now, book) = match pc {
+            PortConfig::Serial {
+                route: Some(rc),
+                name,
+                ..
+            } if rc.via == "repeater" => {
+                match rc
+                    .repeater
+                    .as_deref()
+                    .map(|r| crate::favorites::Favorite::new(r, &rc.scope, None))
+                {
+                    Some(Ok(config)) => {
+                        let key = crate::favorites::key(name);
+                        let stored = store.setting(&key).ok().flatten();
+                        let res = crate::favorites::resolve(stored.as_deref(), &config);
+                        if let Ok(j) = serde_json::to_string(&res.routes) {
+                            if stored.as_deref() != Some(j.as_str()) {
+                                let _ = store.set_setting(&key, &j, now);
+                            }
+                        }
+                        if let Some(n) = res.note {
+                            start_notes.push((name.clone(), n));
+                        } else if res.routes.active.is_some() {
+                            start_notes.push((
+                                name.clone(),
+                                format!(
+                                    "using {}, chosen in the app, instead of the configuration file's {}",
+                                    res.current.label(),
+                                    config.label()
+                                ),
+                            ));
+                        }
+                        (
+                            res.current.route(),
+                            Some(repeater::RouteBook {
+                                routes: res.routes,
+                                config,
+                            }),
+                        )
+                    }
+                    _ => (crate::route::Route::from_config(Some(rc)), None),
+                }
+            }
+            PortConfig::Serial { route, .. } => {
+                (crate::route::Route::from_config(route.as_ref()), None)
+            }
+            _ => (crate::route::Route::direct(), None),
+        };
         let (tx, rx) = mpsc::channel::<PortCmd>(256);
         let tap = Tap::default();
         let civ_capable = matches!(pc, PortConfig::Serial { civ: Some(_), .. });
@@ -1346,7 +1397,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 profile,
                 ..
             } => {
-                let r = crate::route::Route::from_config(route.as_ref());
+                let r = route_now.clone();
                 let preset = match r.scope {
                     crate::route::Scope::Direct => PathPreset::Direct,
                     crate::route::Scope::Repeater => PathPreset::Repeater,
@@ -1403,7 +1454,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         };
         let link = match pc {
             PortConfig::Serial { route, .. } => {
-                let r = crate::route::Route::from_config(route.as_ref());
+                let r = route_now;
                 let recheck = route.as_ref().map_or(30, |r| r.recheck_min);
                 let guard = crate::route::Guard::new(r, civ_model.is_some(), recheck);
                 let mut l = repeater::RadioLink::new(
@@ -1412,6 +1463,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 );
                 // Matches SerialParams::start_held.
                 l.held_sent = Some(!l.guard.gate(0).is_open());
+                l.book = book;
                 if let Some((c, model)) = &civ_model {
                     l.civ_tx = Some(crate::civ::spawn(
                         crate::civ::SessionParams {
@@ -1499,6 +1551,9 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         rpc_job: 0,
         receipts: receipts::Receipts::new(cfg.receipt_wait_s),
     };
+    for (port, note) in start_notes {
+        engine.log("info", Some(&port), &note);
+    }
     engine.check_radio_modes_at_start();
     if cfg.capture {
         let names: Vec<String> = engine.ports.keys().cloned().collect();

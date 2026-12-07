@@ -186,6 +186,15 @@ textarea.field { height: auto; min-height: 120px; padding: var(--s3); resize: ve
 .calls thead th { color: var(--text-3); font-weight: 500; font-size: var(--fs-sm); }
 .calls tbody th { color: var(--text-2); font-weight: 500; }
 .calls td.differs { color: var(--pending); }
+.rpt-list { list-style: none; margin: 0 0 var(--s4); padding: 0; }
+.rpt-list .rpt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s2) 0; border-bottom: 1px solid var(--line-hair); }
+.rpt-list .rpt.current .call { color: var(--ok); }
+.rpt-list .rpt-actions { margin-left: auto; display: flex; gap: var(--s3); }
+.rpt-add { display: grid; grid-template-columns: max-content minmax(0, 220px); gap: var(--s3) var(--s4); align-items: center; }
+.rpt-add label { color: var(--text-2); }
+.rpt-add .field, .rpt-add select { width: 100%; box-sizing: border-box; }
+.sheet h3[tabindex="-1"]:focus { outline: none; }
+.rpt-add .sheet-actions { grid-column: 1 / -1; margin-top: 0; }
 .meter { display: grid; gap: var(--s2); margin-bottom: var(--s3); }
 .meter .bar > span { background: var(--slow); }
 

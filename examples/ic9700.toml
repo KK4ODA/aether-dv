@@ -51,6 +51,9 @@ flow = "xonxoff"        # honour the radio's XOFF/XON (default)
 # repeater = "W4DOC B"     # call sign and module (R1)
 # scope = "repeater"       # this repeater only (R2 blank); "reflector" sends to the
 #                          # linked reflector (R2 = gateway) and must be confirmed
+# Other repeaters: save them in the app (port panel, Repeater) and choose one
+# there; then tune the radio to it. The app's choice is kept until the
+# route above changes (docs/10 §4.12).
 
 [[port]]
 kind = "ratflector"

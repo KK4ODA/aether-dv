@@ -9,6 +9,7 @@ use aether_link::channel::Source;
 
 use super::*;
 use crate::civ::{CivEvt, CivReq};
+use crate::favorites;
 use crate::ports::SchedReport;
 use crate::route::{Gate, Guard, Scope, Verdict};
 
@@ -51,6 +52,15 @@ pub(super) struct RadioLink {
     pub check: Option<AccessCheck>,
     /// The gateway notice last logged (logged again only when it changes).
     pub notice_logged: Option<String>,
+    /// Saved repeaters, for ports routed through a repeater (`via =
+    /// "repeater"` in the configuration file).
+    pub book: Option<RouteBook>,
+}
+
+/// A repeater port's saved repeaters and its configuration file route.
+pub(super) struct RouteBook {
+    pub routes: favorites::PortRoutes,
+    pub config: favorites::Favorite,
 }
 
 impl RadioLink {
@@ -72,6 +82,7 @@ impl RadioLink {
             link_seen: None,
             check: None,
             notice_logged: None,
+            book: None,
         }
     }
 }
@@ -133,6 +144,25 @@ pub enum RouteCmd {
     AccessCheck {
         port: String,
     },
+    /// Use another saved (or new) repeater on this port (docs/10 §4.12).
+    UseRepeater {
+        port: String,
+        repeater: String,
+        scope: String,
+    },
+    /// Save a repeater for this port, or rename a saved one.
+    SaveRepeater {
+        port: String,
+        repeater: String,
+        scope: String,
+        name: Option<String>,
+    },
+    /// Remove a saved repeater (not the one in use).
+    RemoveRepeater {
+        port: String,
+        repeater: String,
+        scope: String,
+    },
 }
 
 impl Engine {
@@ -182,6 +212,17 @@ impl Engine {
             .my_call
             .as_ref()
             .map(|m| m.eq_ignore_ascii_case(&self.station.callsign));
+        let book = l.book.as_ref().map(|b| {
+            let current = b.routes.current(&b.config);
+            json!({
+                "favorites": b.routes.favorites.iter().map(|f| json!({
+                    "repeater": f.repeater, "scope": f.scope, "name": f.name,
+                    "current": f.same(current), "configFile": f.same(&b.config),
+                })).collect::<Vec<_>>(),
+                "configRoute": { "repeater": b.config.repeater, "scope": b.config.scope },
+                "chosenInApp": b.routes.active.is_some(),
+            })
+        });
         let notice = (g.route.scope == Scope::Direct)
             .then_some(g.observed.as_ref())
             .flatten()
@@ -213,6 +254,7 @@ impl Engine {
             })),
             "answerBroadcast": self.broadcast_allowed(port),
             "canApply": can_apply && g.route.scope != Scope::Direct,
+            "saved": book,
             "check": l.check.as_ref().map(|c| json!({
                 "started": c.started, "done": c.done, "ackAt": c.ack_at,
                 "overEnd": c.over_end, "text": c.ack_text,
@@ -655,6 +697,109 @@ impl Engine {
         }
     }
 
+    /// Saved repeaters: use, save or remove one (docs/10 §4.12).
+    async fn repeater_cmd(
+        &mut self,
+        port: &str,
+        c: RouteCmd,
+        f: favorites::Favorite,
+    ) -> Result<Value, ApiError> {
+        let Some(p) = self.ports.get_mut(port) else {
+            return Err(ApiError::new(E_NOT_FOUND, format!("no port {port}")));
+        };
+        let tx = p.tx.clone();
+        let Some(l) = p.link.as_mut() else {
+            return Err(ApiError::new(
+                E_INVALID,
+                format!("{port} is not a radio port"),
+            ));
+        };
+        let Some(book) = l.book.as_mut() else {
+            return Err(ApiError::new(
+                E_INVALID,
+                format!(
+                    "{port} is direct (simplex) in the configuration file; set via = \"repeater\" under its [port.route] to choose repeaters in the app"
+                ),
+            ));
+        };
+        let mut routes = book.routes.clone();
+        let (changed, log) = match &c {
+            RouteCmd::UseRepeater { .. } => {
+                let changed = routes
+                    .use_(f.clone(), &book.config)
+                    .map_err(|e| ApiError::new(E_INVALID, e))?;
+                (
+                    changed,
+                    changed.then(|| {
+                        format!(
+                            "route changed in the app to {}; tune the radio to it",
+                            f.label()
+                        )
+                    }),
+                )
+            }
+            RouteCmd::SaveRepeater { .. } => {
+                routes
+                    .add(f.clone())
+                    .map_err(|e| ApiError::new(E_INVALID, e))?;
+                (false, None)
+            }
+            _ => {
+                routes
+                    .remove(&f, &book.config)
+                    .map_err(|e| ApiError::new(E_INVALID, e))?;
+                (false, None)
+            }
+        };
+        let json =
+            serde_json::to_string(&routes).map_err(|e| ApiError::new(E_INTERNAL, e.to_string()))?;
+        self.store
+            .set_setting(&favorites::key(port), &json, unix_ms())
+            .map_err(|e| ApiError::new(E_INTERNAL, format!("store: {e}")))?;
+        let p = self.ports.get_mut(port).expect("checked");
+        let l = p.link.as_mut().expect("checked");
+        let book = l.book.as_mut().expect("checked");
+        book.routes = routes;
+        if changed {
+            let route = book.routes.current(&book.config).route();
+            let old_scope = l.guard.route.scope;
+            let recheck = (l.guard.recheck_ms / 60_000) as u32;
+            // A new guard: confirmations and readings for the old route
+            // no longer count, and the port holds until the check passes.
+            l.guard = crate::route::Guard::new(route, l.guard.civ, recheck);
+            l.link_seen = None;
+            l.last_ack = None;
+            l.check = None;
+            l.notice_logged = None;
+            let scope = l.guard.route.scope;
+            if let Some(civ) = &l.civ_tx {
+                let _ = civ.send(CivReq::ReadRoute);
+            }
+            if scope != old_scope {
+                let preset = match scope {
+                    Scope::Reflector => PathPreset::Reflector,
+                    Scope::Repeater => PathPreset::Repeater,
+                    Scope::Direct => PathPreset::Direct,
+                };
+                let _ = tx.send(PortCmd::Preset(preset)).await;
+            }
+            if let Some(m) = log {
+                self.log("info", Some(port), &m);
+            }
+            self.tap_event(
+                port,
+                "route_chosen",
+                json!({ "repeater": f.repeater, "scope": f.scope }),
+            );
+        }
+        self.route_tick().await;
+        let v = self.route_json(port);
+        // route_tick publishes gate changes only; the saved list or the
+        // repeater changed too.
+        self.publish("port.route", json!({ "portId": port, "route": v }));
+        Ok(v)
+    }
+
     pub(super) async fn route_cmd(&mut self, c: RouteCmd) -> Result<Value, ApiError> {
         let port = match &c {
             RouteCmd::Confirm { port }
@@ -662,8 +807,29 @@ impl Engine {
             | RouteCmd::Apply { port, .. }
             | RouteCmd::Pause { port, .. }
             | RouteCmd::Resume { port }
-            | RouteCmd::AccessCheck { port } => port.clone(),
+            | RouteCmd::AccessCheck { port }
+            | RouteCmd::UseRepeater { port, .. }
+            | RouteCmd::SaveRepeater { port, .. }
+            | RouteCmd::RemoveRepeater { port, .. } => port.clone(),
         };
+        if let RouteCmd::UseRepeater {
+            repeater, scope, ..
+        }
+        | RouteCmd::SaveRepeater {
+            repeater, scope, ..
+        }
+        | RouteCmd::RemoveRepeater {
+            repeater, scope, ..
+        } = &c
+        {
+            let name = match &c {
+                RouteCmd::SaveRepeater { name, .. } => name.as_deref(),
+                _ => None,
+            };
+            let f = favorites::Favorite::new(repeater, scope, name)
+                .map_err(|e| ApiError::new(E_INVALID, e))?;
+            return self.repeater_cmd(&port, c, f).await;
+        }
         let now = self.now();
         let Some(p) = self.ports.get_mut(&port) else {
             return Err(ApiError::new(E_NOT_FOUND, format!("no port {port}")));
@@ -794,6 +960,9 @@ impl Engine {
                 self.log("info", Some(&port), "sending resumed");
                 Ok(json!({ "portId": port, "paused": false }))
             }
+            RouteCmd::UseRepeater { .. }
+            | RouteCmd::SaveRepeater { .. }
+            | RouteCmd::RemoveRepeater { .. } => unreachable!("handled by repeater_cmd"),
             RouteCmd::AccessCheck { .. } => {
                 if l.guard.route.scope == Scope::Direct {
                     return Err(ApiError::new(
