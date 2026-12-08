@@ -20,6 +20,7 @@ Date: 2026-10-29 · Status: **research deliverable, no production code** · Lice
 | [bench-tests.md](bench-tests.md) | Step-by-step bench tests for the IC-9700 and ID-52 PLUS (setup, five recorded tests, troubleshooting) |
 | [bench-tests-tmd750.md](bench-tests-tmd750.md) | Bench tests for the Kenwood TM-D750 with the IC-9700: what it receives and sends, slow data and Fast Data |
 | [gps.md](gps.md) | Live position from a USB GPS or a phone (GPS2IP): every connection method, the iPhone hotspot, Bluetooth, Windows Firewall |
+| [maps.md](maps.md) | Offline maps: downloading an area at a chosen detail, sizes, limits, where the files are, what is sent over the internet |
 | [bench-results.md](bench-results.md) | Results of the bench tests: key-up, air time, flow control, voice sensing (IC-9700, ID-52 PLUS) |
 | [adr/](adr/) | ADR-0001 … 0011 (0001, 0002, 0005, 0006, 0008, 0009 Accepted; 0010, 0011 Proposed) |
 | [decisions.md](decisions.md) | Owner decision log |

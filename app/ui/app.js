@@ -2360,20 +2360,20 @@ async function resetPosition() {
 }
 
 // ---------------------------------------------------------------- map
-// Positions heard, on a map drawn here so it works without internet:
-// grid squares, range rings around this station, distance and bearing.
-// A street map from openstreetmap.org can be shown under it, on request.
+// Positions heard, on a map that works with no internet. Streets come from
+// offline maps downloaded in the desktop app (OpenStreetMap data, from the
+// Protomaps daily build) and are drawn here from their vector tiles. Over
+// them: grid squares, range rings, stations, distance and bearing.
 
 const EARTH_M = 40075016.686; // circumference at the equator
 const MAP_MIN_K = 256; // whole world in 256 px
 const MAP_MAX_K = 256 * 2 ** 19;
-const OSM_TILES = 'https://tile.openstreetmap.org';
+const MAP_MAX_TILES = 250000; // the shell refuses larger downloads too
 
 const M = {
-  root: null, svg: null, list: null, wrap: null,
-  cx: 0.5, cy: 0.5, k: 0, // view centre (world units 0..1) and px per world unit
+  root: null, svg: null, canvas: null, hint: null, list: null, wrap: null, dlBox: null, dlBtn: null,
+  cx: 0.5, cy: 0.42, k: 0, // view centre (world units 0..1) and px per world unit
   fitted: false, selected: null, drag: null,
-  tiles: (() => { try { return localStorage.getItem('aether.mapTiles') === '1'; } catch { return false; } })(),
   // Miles where they are the custom, otherwise km; kept per computer.
   units: (() => {
     try {
@@ -2412,6 +2412,622 @@ function fmtUnits(km, units = M.units) {
   const v = km / KM_PER[units];
   return `${v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString()} ${units}`;
 }
+const fmtMB = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e7 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e6).toFixed(1)} MB`);
+
+// ---- offline map tiles
+
+// A Mapbox Vector Tile (protocol buffers): layers of features, geometry in
+// tile units (0..extent) as rings of x, y pairs.
+function mvtDecode(b) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const td = new TextDecoder();
+  let p = 0;
+  const varint = () => {
+    let v = 0;
+    let s = 1;
+    let c;
+    do {
+      c = b[p++];
+      v += (c & 0x7f) * s;
+      s *= 128;
+    } while (c & 0x80 && p < b.length);
+    return v;
+  };
+  const skip = (t) => {
+    if (t === 0) varint();
+    else if (t === 1) p += 8;
+    else if (t === 2) p += varint();
+    else if (t === 5) p += 4;
+    else throw new Error('not a vector tile');
+  };
+  const text = () => {
+    const n = varint();
+    p += n;
+    return td.decode(b.subarray(p - n, p));
+  };
+  const zz = (v) => (v % 2 ? -(v + 1) / 2 : v / 2);
+  const geometry = (end) => {
+    const rings = [];
+    let ring = null;
+    let x = 0;
+    let y = 0;
+    while (p < end) {
+      const ci = varint();
+      const cmd = ci & 7;
+      const n = Math.floor(ci / 8);
+      if (cmd === 1 || cmd === 2) {
+        for (let i = 0; i < n; i++) {
+          x += zz(varint());
+          y += zz(varint());
+          if (cmd === 1 || !ring) {
+            ring = [x, y];
+            rings.push(ring);
+          } else ring.push(x, y);
+        }
+      }
+    }
+    return rings;
+  };
+  const layers = [];
+  while (p < b.length) {
+    const tag = varint();
+    if (tag >> 3 !== 3 || (tag & 7) !== 2) {
+      skip(tag & 7);
+      continue;
+    }
+    const end = varint() + p;
+    const L = { name: '', extent: 4096, keys: [], values: [], spans: [] };
+    while (p < end) {
+      const t = varint();
+      const f = t >> 3;
+      if (f === 1) L.name = text();
+      else if (f === 2) {
+        const n = varint();
+        L.spans.push([p, p + n]);
+        p += n;
+      } else if (f === 3) L.keys.push(text());
+      else if (f === 4) {
+        const vend = varint() + p;
+        let v = null;
+        while (p < vend) {
+          const vt = varint();
+          const vf = vt >> 3;
+          if (vf === 1) v = text();
+          else if (vf === 2) { v = dv.getFloat32(p, true); p += 4; }
+          else if (vf === 3) { v = dv.getFloat64(p, true); p += 8; }
+          else if (vf === 4 || vf === 5) v = varint();
+          else if (vf === 6) v = zz(varint());
+          else if (vf === 7) v = varint() !== 0;
+          else skip(vt & 7);
+        }
+        L.values.push(v);
+      } else if (f === 5) L.extent = varint();
+      else skip(t & 7);
+    }
+    L.features = L.spans.map(([s, e]) => {
+      p = s;
+      const ft = { type: 0, props: {}, rings: [] };
+      while (p < e) {
+        const t = varint();
+        const f = t >> 3;
+        if (f === 2) {
+          const tend = varint() + p;
+          while (p < tend) {
+            const k = varint();
+            ft.props[L.keys[k]] = L.values[varint()];
+          }
+        } else if (f === 3) ft.type = varint();
+        else if (f === 4) ft.rings = geometry(varint() + p);
+        else skip(t & 7);
+      }
+      return ft;
+    });
+    p = end;
+    layers.push(L);
+  }
+  return layers;
+}
+
+// Colours: a dark map, quiet enough for the stations to stand out.
+const MAP_COL = {
+  nomap: '#161512', water: '#1c2830', land: '#22211d',
+  'lc-urban': '#262521', 'lc-farm': '#24251e', 'lc-grass': '#242a1f', 'lc-forest': '#212b1f', 'lc-sand': '#2b2822', 'lc-ice': '#33363a',
+  'lu-built': '#292722', 'lu-civic': '#2d2826', 'lu-paved': '#2c2a25', 'lu-green': '#243021',
+  building: '#312f29',
+};
+const FILL_ORDER = ['land', 'lc-urban', 'lc-farm', 'lc-grass', 'lc-forest', 'lc-sand', 'lc-ice',
+  'lu-built', 'lu-civic', 'lu-paved', 'lu-green', 'water', 'building'];
+// Lines: colour, width in px at zoom stops (geometric between), shown
+// from zoom `min`; `casing` draws a dark edge first.
+const MAP_LINES = {
+  stream: { color: '#2b3e4b', w: [[12, 0.5], [18, 2]], min: 12 },
+  river: { color: '#2b3e4b', w: [[8, 0.8], [14, 2], [18, 6]], min: 8 },
+  'bd-country': { color: '#7a7064', w: [[2, 0.8], [10, 1.6]], dash: [6, 3], min: 0 },
+  'bd-region': { color: '#5a534a', w: [[4, 0.6], [10, 1.2]], dash: [4, 3], min: 4 },
+  'rd-rail': { color: '#55514a', w: [[10, 0.6], [18, 2]], dash: [5, 3], min: 10 },
+  'rd-path': { color: '#47443d', w: [[14.5, 0.6], [18, 1.5]], dash: [3, 2], min: 14.5 },
+  'rd-service': { color: '#3b3833', w: [[14, 0.6], [18, 4]], min: 14 },
+  'rd-minor': { color: '#45423b', w: [[12, 0.5], [14, 1.2], [16, 3.5], [18, 8]], min: 12 },
+  'rd-major': { color: '#5d584e', casing: '#1a1916', w: [[7, 0.5], [12, 1.3], [14, 2.4], [18, 11]], min: 7 },
+  'rd-highway': { color: '#7b715f', casing: '#1a1916', w: [[5, 0.7], [10, 1.6], [14, 3.2], [18, 13]], min: 0 },
+};
+const LINE_ORDER = ['stream', 'river', 'bd-region', 'bd-country', 'rd-rail', 'rd-path', 'rd-service', 'rd-minor', 'rd-major', 'rd-highway'];
+const GREEN = new Set(['park', 'grass', 'garden', 'golf_course', 'nature_reserve', 'forest', 'wood', 'cemetery', 'recreation_ground',
+  'playground', 'dog_park', 'pitch', 'village_green', 'allotments', 'meadow', 'national_park', 'protected_area', 'scrub', 'grassland', 'orchard', 'farmland']);
+const BUILT = new Set(['commercial', 'industrial', 'retail', 'railway', 'military', 'brownfield', 'landfill', 'construction', 'quarry']);
+const CIVIC = new Set(['hospital', 'school', 'university', 'college', 'kindergarten', 'zoo', 'aerodrome', 'theme_park']);
+const PAVED = new Set(['pedestrian', 'platform', 'runway', 'taxiway', 'apron', 'parking']);
+const LANDCOVER = { urban_area: 'lc-urban', farmland: 'lc-farm', grassland: 'lc-grass', scrub: 'lc-grass', forest: 'lc-forest', barren: 'lc-sand', glacier: 'lc-ice' };
+
+function mapStyleOf(layer, f) {
+  const kind = f.props.kind;
+  switch (layer) {
+    case 'earth': return f.type === 3 ? 'land' : null;
+    case 'landcover': return LANDCOVER[kind] || null;
+    case 'landuse':
+      if (GREEN.has(kind)) return 'lu-green';
+      if (BUILT.has(kind)) return 'lu-built';
+      if (CIVIC.has(kind)) return 'lu-civic';
+      if (PAVED.has(kind)) return 'lu-paved';
+      if (kind === 'beach' || kind === 'sand') return 'lc-sand';
+      return null;
+    case 'water':
+      if (f.type === 3) return 'water';
+      return f.type === 2 ? (kind === 'river' ? 'river' : 'stream') : null;
+    case 'buildings': return f.type === 3 ? 'building' : null;
+    case 'boundaries': return kind === 'country' ? 'bd-country' : kind === 'region' ? 'bd-region' : null;
+    case 'roads':
+      if (f.type !== 2) return null;
+      if (kind === 'highway') return 'rd-highway';
+      if (kind === 'major_road') return 'rd-major';
+      if (kind === 'minor_road') return 'rd-minor';
+      if (kind === 'path') return 'rd-path';
+      if (kind === 'rail') return 'rd-rail';
+      if (kind === 'other') return 'rd-service';
+      return null;
+    default: return null;
+  }
+}
+
+// A decoded tile, ready to draw: one Path2D per style, and place names.
+function mapTile(bytes) {
+  const t = { extent: 4096, paths: new Map(), labels: [] };
+  for (const L of mvtDecode(bytes)) {
+    t.extent = L.extent;
+    if (L.name === 'places') {
+      for (const f of L.features) {
+        const name = f.props['name:en'] || f.props.name;
+        if (f.type !== 1 || !name || !f.rings.length) continue;
+        const [x, y] = f.rings[0];
+        if (x < 0 || y < 0 || x >= L.extent || y >= L.extent) continue; // in a neighbour's buffer
+        t.labels.push({ name, kind: f.props.kind, min: Number(f.props.min_zoom) || 0, x, y });
+      }
+      continue;
+    }
+    for (const f of L.features) {
+      const st = mapStyleOf(L.name, f);
+      if (!st) continue;
+      let path = t.paths.get(st);
+      if (!path) t.paths.set(st, (path = new Path2D()));
+      for (const r of f.rings) {
+        path.moveTo(r[0], r[1]);
+        for (let i = 2; i < r.length; i += 2) path.lineTo(r[i], r[i + 1]);
+        if (f.type === 3) path.closePath();
+      }
+    }
+  }
+  t.labels.sort((a, b) => a.min - b.min);
+  return t;
+}
+
+// Tiles asked for (z/x/y: state, and the tile drawn for it) and the tiles
+// the shell sent (a lower zoom when no map has that one).
+const Base = { req: new Map(), src: new Map(), queue: [], inflight: 0, maps: null, folder: '', raf: 0, topLabel: '' };
+const tauriCore = () => window.__TAURI__ && window.__TAURI__.core;
+
+function baseReset() {
+  Base.req.clear();
+  Base.src.clear();
+  Base.queue = [];
+}
+
+function baseRedraw() {
+  if (!Base.raf) Base.raf = requestAnimationFrame(() => { Base.raf = 0; drawMap(); });
+}
+
+function basePump() {
+  const t = tauriCore();
+  if (!t) return;
+  while (Base.inflight < 6 && Base.queue.length) {
+    const key = Base.queue.pop(); // the newest view first
+    const r = Base.req.get(key);
+    if (!r || r.state !== 'queued') continue;
+    r.state = 'loading';
+    const [z, x, y] = key.split('/').map(Number);
+    Base.inflight++;
+    t.invoke('map_tile', { z, x, y })
+      .then((buf) => {
+        const b = new Uint8Array(buf);
+        if (!b.length) {
+          Base.req.set(key, { state: 'none' });
+          return;
+        }
+        const dz = b[0];
+        const src = `${z - dz}/${x >> dz}/${y >> dz}`;
+        if (!Base.src.has(src)) Base.src.set(src, mapTile(b.subarray(1)));
+        Base.req.set(key, { state: 'ready', src });
+      })
+      .catch(() => Base.req.set(key, { state: 'none' }))
+      .finally(() => {
+        Base.inflight--;
+        // Keep memory bounded: forget the oldest tiles.
+        if (Base.src.size > 400) {
+          const drop = [...Base.src.keys()].slice(0, 100);
+          for (const k of drop) Base.src.delete(k);
+          for (const [k, r] of Base.req) if (r.state === 'ready' && !Base.src.has(r.src)) Base.req.delete(k);
+        }
+        basePump();
+        baseRedraw();
+      });
+  }
+}
+
+// The tile drawn for z/x/y now: its own, or a loaded one of lower zoom.
+function baseTileFor(z, x, y) {
+  for (let d = 0; d <= z; d++) {
+    const r = Base.req.get(`${z - d}/${x >> d}/${y >> d}`);
+    if (r && r.state === 'ready' && Base.src.has(r.src)) return r.src;
+    if (r && r.state === 'none') return null;
+  }
+  return null;
+}
+
+function lineWidth(spec, zd) {
+  const st = spec.w;
+  if (zd <= st[0][0]) return st[0][1];
+  for (let i = 1; i < st.length; i++) {
+    const [z0, w0] = st[i - 1];
+    const [z1, w1] = st[i];
+    if (zd <= z1) return w0 * (w1 / w0) ** ((zd - z0) / (z1 - z0));
+  }
+  return st[st.length - 1][1];
+}
+
+function drawBase(w, hgt) {
+  const c = M.canvas;
+  if (!c) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hgt * dpr)) {
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(hgt * dpr);
+    c.style.width = `${w}px`;
+    c.style.height = `${hgt}px`;
+  }
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = MAP_COL.nomap;
+  ctx.fillRect(0, 0, w, hgt);
+  Base.topLabel = '';
+  if (!tauriCore() || !Base.maps || !Base.maps.length) return;
+
+  const zd = Math.log2(M.k / 256);
+  const z = Math.max(0, Math.min(15, Math.round(zd)));
+  const n = 2 ** z;
+  const tx0 = Math.floor((M.cx - w / 2 / M.k) * n);
+  const tx1 = Math.floor((M.cx + w / 2 / M.k) * n);
+  const ty0 = Math.max(0, Math.floor((M.cy - hgt / 2 / M.k) * n));
+  const ty1 = Math.min(n - 1, Math.floor((M.cy + hgt / 2 / M.k) * n));
+  const visible = new Set();
+  const items = new Map();
+  for (let tx = tx0; tx <= tx1; tx++) {
+    for (let ty = ty0; ty <= ty1; ty++) {
+      const wx = ((tx % n) + n) % n;
+      const key = `${z}/${wx}/${ty}`;
+      visible.add(key);
+      if (!Base.req.has(key)) {
+        Base.req.set(key, { state: 'queued' });
+        Base.queue.push(key);
+      }
+      const src = baseTileFor(z, wx, ty);
+      if (!src) continue;
+      const sz = Number(src.split('/')[0]);
+      const d = z - sz;
+      const sxu = Math.floor(tx / 2 ** d); // unwrapped, for its place on screen
+      const sy = ty >> d;
+      items.set(`${sz}/${sxu}/${sy}`, { sz, sxu, sy, t: Base.src.get(src) });
+    }
+  }
+  // Tiles no longer on screen are not fetched.
+  Base.queue = Base.queue.filter((k) => {
+    if (visible.has(k)) return true;
+    Base.req.delete(k);
+    return false;
+  });
+  basePump();
+
+  const sx = (x) => (x - M.cx) * M.k + w / 2;
+  const sy = (y) => (y - M.cy) * M.k + hgt / 2;
+  const list = [...items.values()].sort((a, b) => a.sz - b.sz);
+  const labels = [];
+  for (const it of list) {
+    const size = M.k / 2 ** it.sz;
+    const ox = sx(it.sxu / 2 ** it.sz);
+    const oy = sy(it.sy / 2 ** it.sz);
+    const t = it.t;
+    const s = size / t.extent;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, size, size);
+    ctx.clip();
+    ctx.fillStyle = MAP_COL.water;
+    ctx.fillRect(ox, oy, size, size);
+    ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * ox, dpr * oy);
+    for (const k of FILL_ORDER) {
+      const p = t.paths.get(k);
+      if (!p || (k === 'building' && zd < 14)) continue;
+      ctx.fillStyle = MAP_COL[k];
+      ctx.fill(p);
+    }
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const casing of [true, false]) {
+      for (const k of LINE_ORDER) {
+        const spec = MAP_LINES[k];
+        const p = t.paths.get(k);
+        if (!p || zd < spec.min || (casing && (!spec.casing || zd < 11))) continue;
+        const px = lineWidth(spec, zd) + (casing ? 1.5 : 0);
+        ctx.strokeStyle = casing ? spec.casing : spec.color;
+        ctx.lineWidth = px / s;
+        ctx.setLineDash(spec.dash && !casing ? spec.dash.map((v) => v / s) : []);
+        ctx.stroke(p);
+      }
+    }
+    ctx.restore();
+    for (const l of t.labels) {
+      if (zd + 0.5 < l.min) continue;
+      labels.push({ ...l, x: ox + l.x * s, y: oy + l.y * s });
+    }
+  }
+
+  // Place names, larger places first, none overlapping.
+  labels.sort((a, b) => a.min - b.min);
+  const taken = [];
+  const seen = new Set();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  for (const l of labels) {
+    if (seen.has(l.name)) continue;
+    const big = l.kind === 'country' || (l.kind === 'locality' && l.min <= 7);
+    const minor = l.kind === 'neighbourhood' || l.kind === 'macrohood' || l.kind === 'region';
+    ctx.font = `${minor ? 'italic 400 11px' : big ? '600 13px' : '500 12px'} "IBM Plex Sans", sans-serif`;
+    const tw = ctx.measureText(l.name).width;
+    const box = [l.x - tw / 2 - 4, l.y - 9, l.x + tw / 2 + 4, l.y + 9];
+    if (box[0] < 0 || box[1] < 0 || box[2] > w || box[3] > hgt) continue;
+    if (taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+    taken.push(box);
+    seen.add(l.name);
+    if (!Base.topLabel && !minor) Base.topLabel = l.name;
+    ctx.strokeStyle = MAP_COL.nomap;
+    ctx.lineWidth = 3;
+    ctx.strokeText(l.name, l.x, l.y);
+    ctx.fillStyle = minor ? '#99938a' : big ? '#e7e2d7' : '#c9c3b6';
+    ctx.fillText(l.name, l.x, l.y);
+  }
+}
+
+// ---- offline maps: list, download, delete
+
+const MAP_DETAIL = [
+  [10, 'Highways and towns', 'Highways and towns'],
+  [12, 'Main roads', 'Main roads'],
+  [14, 'Every street and building', 'Every street'],
+  [15, 'Most detail (about twice the size)', 'Most detail'],
+];
+const detailName = (z) => (MAP_DETAIL.find(([v]) => v === z) || [z, '', `Zoom ${z}`])[2];
+const Dl = { open: false, name: '', zoom: 14, plan: null, planView: '', checking: false, busy: false, progress: null, error: '', note: '', listening: false };
+
+async function loadMaps() {
+  const t = tauriCore();
+  if (!t) return;
+  try {
+    const r = await t.invoke('maps_list');
+    Base.maps = r.maps;
+    Base.folder = r.folder;
+  } catch (e) {
+    Base.maps = [];
+    Dl.error = String(e);
+  }
+  if (!Dl.listening && window.__TAURI__.event) {
+    Dl.listening = true;
+    window.__TAURI__.event.listen('maps-progress', (e) => {
+      Dl.progress = e.payload;
+      dlProgressShow();
+    });
+  }
+  drawMapDl();
+  drawMap();
+}
+
+// The area on screen, in degrees.
+function screenArea() {
+  const { w, h: hgt } = mapSize();
+  const lon = (v) => Math.max(-180, Math.min(180, v));
+  return {
+    west: lon(unmercX(M.cx - w / 2 / M.k)),
+    east: lon(unmercX(M.cx + w / 2 / M.k)),
+    north: unmercY(Math.max(0, M.cy - hgt / 2 / M.k)),
+    south: unmercY(Math.min(1, M.cy + hgt / 2 / M.k)),
+  };
+}
+
+function areaTiles(a, zmax) {
+  let total = 0;
+  for (let z = 0; z <= zmax; z++) {
+    const n = 2 ** z;
+    const c = (v) => Math.min(n - 1, Math.max(0, Math.floor(v * n)));
+    total += (c(mercX(a.east)) - c(mercX(a.west)) + 1) * (c(mercY(a.south)) - c(mercY(a.north)) + 1);
+  }
+  return total;
+}
+
+const viewSig = () => {
+  const { w, h: hgt } = mapSize();
+  return `${M.cx.toFixed(7)},${M.cy.toFixed(7)},${M.k.toFixed(1)},${w},${hgt}`;
+};
+
+const inMap = (m, lat, lon) => lon >= m.bounds[0] && lon <= m.bounds[2] && lat >= m.bounds[1] && lat <= m.bounds[3];
+
+async function dlCheck() {
+  const t = tauriCore();
+  Dl.error = '';
+  Dl.note = '';
+  Dl.plan = null;
+  const area = { ...screenArea(), maxZoom: Dl.zoom };
+  const n = areaTiles(area, Dl.zoom);
+  if (n > MAP_MAX_TILES) {
+    Dl.error = `The area on screen needs ${n.toLocaleString()} map tiles at this detail; the most is ${MAP_MAX_TILES.toLocaleString()}. Zoom in, or choose less detail.`;
+    drawMapDl();
+    return;
+  }
+  Dl.checking = true;
+  drawMapDl();
+  try {
+    Dl.plan = { ...(await t.invoke('maps_plan', { area })), area };
+    Dl.planView = viewSig();
+  } catch (e) {
+    Dl.error = String(e);
+  }
+  Dl.checking = false;
+  drawMapDl();
+}
+
+async function dlStart() {
+  const t = tauriCore();
+  const plan = Dl.plan;
+  if (!t || !plan) return;
+  const name = Dl.name.trim() || Base.topLabel || gridSquare(unmercY(M.cy), unmercX(M.cx)).slice(0, 4);
+  Dl.busy = true;
+  Dl.error = '';
+  Dl.note = '';
+  Dl.progress = { done: 0, total: plan.bytes };
+  drawMapDl();
+  try {
+    const m = await t.invoke('maps_download', { name, area: plan.area });
+    Dl.note = `Downloaded ${m.name} (${fmtMB(m.bytes)}). It works with no internet.`;
+    Dl.plan = null;
+    Dl.name = '';
+  } catch (e) {
+    Dl.error = String(e) === 'cancelled' ? 'Download cancelled.' : String(e);
+  }
+  Dl.busy = false;
+  Dl.progress = null;
+  baseReset();
+  await loadMaps();
+}
+
+async function dlDelete(m) {
+  if (!confirm(`Delete the offline map ${m.name} (${fmtMB(m.bytes)})?`)) return;
+  try {
+    await tauriCore().invoke('maps_delete', { file: m.file });
+    Dl.note = `Deleted ${m.name}.`;
+  } catch (e) {
+    Dl.error = String(e);
+  }
+  baseReset();
+  await loadMaps();
+}
+
+function dlShow(m) {
+  const { w, h: hgt } = mapSize();
+  const [west, south, east, north] = m.bounds;
+  M.cx = (mercX(west) + mercX(east)) / 2;
+  M.cy = (mercY(north) + mercY(south)) / 2;
+  const span = Math.max(mercX(east) - mercX(west), (mercY(south) - mercY(north)) * (w / hgt));
+  M.k = Math.min(Math.max((w - 40) / span, MAP_MIN_K), MAP_MAX_K);
+  M.fitted = true;
+  drawMap();
+}
+
+function dlProgressShow() {
+  const bar = M.dlBox && M.dlBox.querySelector('progress');
+  const txt = M.dlBox && M.dlBox.querySelector('.dl-count');
+  if (!bar || !Dl.progress) return;
+  bar.max = Dl.progress.total || 1;
+  bar.value = Dl.progress.done;
+  txt.textContent = `${fmtMB(Dl.progress.done)} of ${fmtMB(Dl.progress.total)}`;
+}
+
+function drawMapDl() {
+  if (!M.dlBox) return;
+  M.dlBox.hidden = !Dl.open;
+  if (M.dlBtn) M.dlBtn.setAttribute('aria-pressed', String(Dl.open));
+  if (!Dl.open) return;
+  const t = tauriCore();
+  const attr = h('p', { class: 'muted dl-attr' }, 'Map data © ',
+    h('a', { href: 'https://www.openstreetmap.org/copyright', onclick: (e) => { e.preventDefault(); openLink('https://www.openstreetmap.org/copyright'); } }, 'OpenStreetMap contributors'),
+    ', from the ', h('a', { href: 'https://protomaps.com', onclick: (e) => { e.preventDefault(); openLink('https://protomaps.com'); } }, 'Protomaps'), ' daily build.');
+  const head = h('div', { class: 'dl-head' }, h('h2', {}, 'Offline maps'),
+    h('button', { class: 'btn quiet', type: 'button', title: 'Close offline maps', 'aria-label': 'Close offline maps', onclick: () => { Dl.open = false; drawMapDl(); drawMap(); } }, '✕'));
+  if (!t) {
+    M.dlBox.replaceChildren(head, h('p', {}, 'Offline maps are downloaded and shown by the desktop app. This browser window shows grid squares and stations only.'), attr);
+    return;
+  }
+  const maps = Base.maps || [];
+  const list = maps.length
+    ? h('ul', { class: 'dl-maps' }, ...maps.map((m) => h('li', {},
+      h('div', { class: 'dl-name' }, m.name),
+      h('div', { class: 'muted' }, `${detailName(m.maxZoom)}, ${fmtMB(m.bytes)}${m.created ? `, ${new Date(m.created * 1000).toLocaleDateString()}` : ''}`),
+      h('div', { class: 'dl-acts' },
+        h('button', { class: 'btn', type: 'button', onclick: () => dlShow(m) }, 'Show'),
+        h('button', { class: 'btn', type: 'button', disabled: Dl.busy ? true : null, onclick: () => dlDelete(m) }, 'Delete')))))
+    : h('p', { class: 'muted' }, 'No offline maps yet. Move the map to the area you want, then download it below.');
+
+  const plan = Dl.plan;
+  const form = h('div', { class: 'dl-form' },
+    h('h3', {}, 'Download the area on screen'),
+    h('label', { class: 'dl-row' }, h('span', {}, 'Name'),
+      h('input', { class: 'field', type: 'text', maxlength: 60, value: Dl.name, placeholder: Base.topLabel || 'Name of this area', disabled: Dl.busy ? true : null,
+        oninput: (e) => { Dl.name = e.target.value; } })),
+    h('label', { class: 'dl-row' }, h('span', {}, 'Detail'),
+      h('select', { class: 'field', disabled: Dl.busy ? true : null, onchange: (e) => { Dl.zoom = Number(e.target.value); Dl.plan = null; drawMapDl(); } },
+        ...MAP_DETAIL.map(([z, l]) => h('option', { value: z, selected: Dl.zoom === z ? true : null }, l)))),
+    Dl.busy
+      ? h('div', { class: 'dl-progress' }, h('progress', { max: 1, value: 0 }), h('span', { class: 'dl-count muted' }, 'Starting…'),
+        h('button', { class: 'btn', type: 'button', onclick: () => tauriCore().invoke('maps_cancel') }, 'Cancel'))
+      : plan
+        ? h('div', { class: 'dl-plan' },
+          plan.tooLarge
+            ? h('p', { class: 'error-text' }, `This area is ${fmtMB(plan.bytes)} at this detail, more than the 4 GB limit. Zoom in, or choose less detail.`)
+            : h('p', {}, `About ${fmtMB(plan.bytes)}. The download needs internet; the map then works without it.`),
+          h('div', { class: 'dl-acts' },
+            plan.tooLarge ? null : h('button', { class: 'btn primary', type: 'button', onclick: dlStart }, 'Download'),
+            h('button', { class: 'btn', type: 'button', onclick: () => { Dl.plan = null; drawMapDl(); } }, 'Change')))
+        : h('div', { class: 'dl-acts' },
+          h('button', { class: 'btn', type: 'button', disabled: Dl.checking ? true : null, onclick: dlCheck }, Dl.checking ? 'Checking the size…' : 'Check size')),
+    Dl.error ? h('p', { class: 'error-text', role: 'alert' }, Dl.error) : null,
+    Dl.note ? h('p', { class: 'ok-text', role: 'status' }, Dl.note) : null);
+  M.dlBox.replaceChildren(head, list, form, attr);
+  dlProgressShow();
+}
+
+// What the map says when it has no streets to show.
+function drawMapHint() {
+  if (!M.hint) return;
+  const t = tauriCore();
+  const zd = Math.log2(M.k / 256);
+  const open = () => { Dl.open = true; drawMapDl(); drawMap(); };
+  let msg = null;
+  if (!t) msg = ['Street maps show in the desktop app.'];
+  else if (Base.maps && !Base.maps.length) msg = ['No offline map yet.', Dl.open ? null : h('button', { class: 'btn', type: 'button', onclick: open }, 'Download a map')];
+  else if (Base.maps && zd >= 8 && !Base.maps.some((m) => inMap(m, unmercY(M.cy), unmercX(M.cx)))) {
+    msg = ['No detailed offline map here.', Dl.open ? null : h('button', { class: 'btn', type: 'button', onclick: open }, 'Download this area')];
+  }
+  M.hint.hidden = !msg;
+  if (msg) M.hint.replaceChildren(...msg.filter(Boolean).map((m) => (typeof m === 'string' ? h('span', {}, m) : m)));
+}
+
+// ---- stations, grid and rings
 
 // This station's position now, and every other station's latest.
 function mapPoints() {
@@ -2477,23 +3093,12 @@ function drawMap() {
   M.svg.setAttribute('height', hgt);
   const g = [];
 
-  // Street map tiles, when asked for.
-  if (M.tiles) {
-    const z = Math.min(19, Math.max(0, Math.round(Math.log2(M.k / 256))));
-    const n = 2 ** z;
-    const ts = M.k / n;
-    const tx0 = Math.floor((M.cx - w / 2 / M.k) * n);
-    const tx1 = Math.floor((M.cx + w / 2 / M.k) * n);
-    const ty0 = Math.max(0, Math.floor((M.cy - hgt / 2 / M.k) * n));
-    const ty1 = Math.min(n - 1, Math.floor((M.cy + hgt / 2 / M.k) * n));
-    const tiles = svgEl('g', { class: 'map-tiles' });
-    for (let tx = tx0; tx <= tx1; tx++) {
-      for (let ty = ty0; ty <= ty1; ty++) {
-        const wrapX = ((tx % n) + n) % n;
-        tiles.append(svgEl('image', { href: `${OSM_TILES}/${z}/${wrapX}/${ty}.png`, x: sx(tx / n), y: sy(ty / n), width: ts + 0.5, height: ts + 0.5 }));
-      }
-    }
-    g.push(tiles);
+  drawBase(w, hgt);
+  drawMapHint();
+  // A size checked for another view no longer applies.
+  if (Dl.plan && !Dl.busy && Dl.planView !== viewSig()) {
+    Dl.plan = null;
+    drawMapDl();
   }
 
   // Maidenhead grid: fields (20° x 10°), squares (2° x 1°) or subsquares
@@ -2535,6 +3140,19 @@ function drawMap() {
     }
   }
   g.push(grid);
+
+  // Downloaded areas, while the offline maps panel is open.
+  if (Dl.open && Base.maps) {
+    const areas = svgEl('g', { class: 'map-areas' });
+    for (const m of Base.maps) {
+      const [west, south, east, north] = m.bounds;
+      const [x0, y0, x1, y1] = [sx(mercX(west)), sy(mercY(north)), sx(mercX(east)), sy(mercY(south))];
+      if (x1 < 0 || x0 > w || y1 < 0 || y0 > hgt) continue;
+      areas.append(svgEl('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }),
+        svgEl('text', { x: Math.max(x0, 0) + 6, y: Math.max(y0, 0) + 16 }, m.name));
+    }
+    g.push(areas);
+  }
 
   const { own, others } = mapPoints();
   // Range rings around this station.
@@ -2587,7 +3205,7 @@ function drawMap() {
     svgEl('line', { x1: 12, y1: hgt - 14, x2: 12 + bar, y2: hgt - 14 }),
     svgEl('text', { x: 12, y: hgt - 20 }, `${len} ${M.units}`)));
 
-  M.svg.replaceChildren(svgEl('rect', { class: 'map-bg', x: 0, y: 0, width: w, height: hgt }), ...g);
+  M.svg.replaceChildren(...g);
   drawMapList(own, others);
 }
 
@@ -2618,23 +3236,20 @@ function renderMap(main) {
     return;
   }
   const btn = (label, title, onclick) => h('button', { class: 'btn', type: 'button', title, 'aria-label': title, onclick }, label);
-  const tiles = h('label', { class: 'map-toggle', title: 'Loads map pictures from openstreetmap.org, which then sees the area you look at. Needs internet.' },
-    h('input', { type: 'checkbox', checked: M.tiles ? true : null, onchange: (e) => {
-      M.tiles = e.target.checked;
-      try { localStorage.setItem('aether.mapTiles', M.tiles ? '1' : '0'); } catch { /* not kept */ }
-      M.attr.hidden = !M.tiles;
-      drawMap();
-    } }), ' Street map (internet)');
+  M.canvas = h('canvas', { class: 'map-canvas', 'aria-hidden': 'true' });
   M.svg = svgEl('svg', { class: 'map-svg', tabindex: 0, role: 'img', 'aria-label': 'Map of station positions. Drag to move, wheel or plus and minus to zoom.' });
-  M.wrap = h('div', { class: 'map-wrap' }, M.svg);
-  M.attr = h('div', { class: 'map-attr', hidden: M.tiles ? null : true }, 'Map © ',
-    h('a', { href: 'https://www.openstreetmap.org/copyright', onclick: (e) => { e.preventDefault(); openLink('https://www.openstreetmap.org/copyright'); } }, 'OpenStreetMap contributors'));
-  M.wrap.append(M.attr);
+  M.hint = h('div', { class: 'map-hint', hidden: true });
+  M.wrap = h('div', { class: 'map-wrap' }, M.canvas, M.svg, M.hint,
+    h('div', { class: 'map-attr' }, '© ',
+      h('a', { href: 'https://www.openstreetmap.org/copyright', onclick: (e) => { e.preventDefault(); openLink('https://www.openstreetmap.org/copyright'); } }, 'OpenStreetMap'),
+      ', Protomaps'));
+  M.dlBox = h('section', { class: 'map-dl', hidden: true, 'aria-label': 'Offline maps' });
   M.list = h('div', { class: 'map-list' });
   M.root = h('div', { class: 'mapview' },
     h('div', { class: 'pane-head' }, h('h1', {}, 'Map'),
       h('span', { class: 'map-tools' },
-        tiles,
+        (M.dlBtn = h('button', { class: 'btn', type: 'button', title: 'Download maps that work with no internet, or delete them', 'aria-pressed': 'false',
+          onclick: () => { Dl.open = !Dl.open; drawMapDl(); drawMap(); } }, 'Offline maps')),
         h('select', { class: 'field', 'aria-label': 'Distance units', onchange: (e) => {
           M.units = e.target.value;
           try { localStorage.setItem('aether.mapUnits', M.units); } catch { /* not kept */ }
@@ -2643,8 +3258,10 @@ function renderMap(main) {
         btn('Fit', 'Show every station', () => { M.fitted = false; drawMap(); }),
         btn('+', 'Zoom in', () => mapZoom(2)),
         btn('−', 'Zoom out', () => mapZoom(0.5)))),
-    h('div', { class: 'map-body' }, M.wrap, M.list));
+    h('div', { class: 'map-body' }, M.wrap, h('div', { class: 'map-side' }, M.dlBox, M.list)));
   main.replaceChildren(M.root);
+  drawMapDl();
+  if (!Base.maps) loadMaps();
 
   M.svg.addEventListener('wheel', (e) => {
     e.preventDefault();

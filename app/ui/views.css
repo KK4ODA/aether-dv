@@ -313,14 +313,18 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* ---- Map ---- */
 .mapview { display: grid; grid-template-rows: 44px minmax(0, 1fr); height: 100%; }
 .map-tools { margin-left: auto; display: flex; gap: var(--s3); align-items: center; }
-.map-toggle { color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; }
 .map-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 0; }
-.map-wrap { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-.map-svg { display: block; cursor: grab; touch-action: none; font-family: var(--font-ui); }
+.map-wrap { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #161512; }
+.map-canvas { position: absolute; left: 0; top: 0; display: block; }
+.map-svg { position: absolute; left: 0; top: 0; display: block; cursor: grab; touch-action: none; font-family: var(--font-ui); }
 .map-svg:active { cursor: grabbing; }
 .map-svg:focus-visible { outline: 2px solid var(--text-1); outline-offset: -2px; }
-.map-bg { fill: var(--bg-sunken); }
-.map-tiles { opacity: .75; }
+.map-hint { position: absolute; left: 50%; top: var(--s4); transform: translateX(-50%); display: flex; gap: var(--s4); align-items: center;
+  padding: var(--s2) var(--s2) var(--s2) var(--s4); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  color: var(--text-1); font-size: var(--fs-sm); white-space: nowrap; }
+.map-hint[hidden] { display: none; }
+.map-areas rect { fill: none; stroke: var(--slow); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.map-areas text { fill: var(--slow); font-size: 12px; font-weight: 600; paint-order: stroke; stroke: var(--bg-sunken); stroke-width: 3px; }
 .map-grid line { stroke: var(--line-strong); stroke-width: 1; }
 .map-grid text { fill: var(--text-3); font-size: 11px; }
 .map-rings circle { fill: none; stroke: var(--rx); stroke-opacity: .35; stroke-dasharray: 4 4; }
@@ -337,7 +341,27 @@ body.resizing { cursor: col-resize; user-select: none; }
 .map-scale text { fill: var(--text-2); font-size: 11px; }
 .map-attr { position: absolute; right: 0; bottom: 0; padding: 2px 6px; font-size: var(--fs-xs); background: var(--bg-base); color: var(--text-2); }
 .map-attr a { color: var(--text-1); }
-.map-list { border-left: 1px solid var(--line-hair); overflow: auto; min-height: 0; }
+.map-side { border-left: 1px solid var(--line-hair); overflow: auto; min-height: 0; }
+.map-dl { padding: var(--s4) var(--s5) var(--s5); border-bottom: 1px solid var(--line-hair); display: grid; gap: var(--s4); }
+.map-dl[hidden] { display: none; }
+.map-dl h2 { font-size: var(--fs-lg); margin: 0; }
+.map-dl h3 { font-size: var(--fs-md); margin: 0; }
+.map-dl p { margin: 0; }
+.dl-head { display: flex; align-items: center; justify-content: space-between; }
+.dl-maps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); }
+.dl-maps li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s3); padding: var(--s3) 0; border-top: 1px solid var(--line-hair); }
+.dl-maps li .dl-acts { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.dl-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-maps .muted { font-size: var(--fs-sm); }
+.dl-form { display: grid; gap: var(--s3); }
+.dl-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: var(--s3); color: var(--text-2); }
+.dl-row .field { width: 100%; }
+.dl-acts { display: flex; gap: var(--s3); flex-wrap: wrap; }
+.dl-plan { display: grid; gap: var(--s3); }
+.dl-progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s2) var(--s3); align-items: center; }
+.dl-progress progress { grid-column: 1 / -1; width: 100%; accent-color: var(--rx); }
+.dl-attr { font-size: var(--fs-xs); }
+.dl-attr a { color: var(--text-2); }
 .map-list .grid tr.sel td { background: var(--bg-select); }
 .map-list .empty-note { padding: var(--s5); }
 .map-list .grid th, .map-list .grid td { padding-left: var(--s3); padding-right: var(--s3); white-space: nowrap; }
@@ -345,5 +369,5 @@ body.resizing { cursor: col-resize; user-select: none; }
 .linkish:hover { text-decoration: underline; }
 @container main (max-width: 760px) {
   .map-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 180px; }
-  .map-list { border-left: 0; border-top: 1px solid var(--line-hair); }
+  .map-side { border-left: 0; border-top: 1px solid var(--line-hair); }
 }
