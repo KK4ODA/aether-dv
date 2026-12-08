@@ -30,7 +30,7 @@ function h(tag, attrs, ...kids) {
 // bottom) of its divider. Double-click or Enter puts the default back.
 const SPLITS = {
   rail: { v: '--rail-w', end: false, min: 120, max: 320, dflt: 172, label: 'Width of the section list' },
-  chatSide: { v: '--chat-side-w', end: true, min: 160, max: 640, dflt: 300, label: 'Width of the Heard and Waiting to send panel' },
+  chatSide: { v: '--chat-side-w', end: true, min: 160, max: 640, dflt: 300, label: 'Width of the Heard and Transfers in progress panel' },
   msgList: { v: '--msg-list-w', end: false, min: 180, max: 640, dflt: 300, label: 'Width of the message list' },
   msgSide: { v: '--msg-side-w', end: true, min: 200, max: 640, dflt: 340, label: 'Width of the delivery panel' },
   guidesList: { v: '--guides-list-w', end: false, min: 180, max: 560, dflt: 280, label: 'Width of the radio list' },
@@ -70,7 +70,7 @@ function resetSplit(name) {
 function splitter(name) {
   const c = SPLITS[name];
   const el = h('div', {
-    class: 'split', role: 'separator', tabindex: 0, 'aria-orientation': 'vertical',
+    class: 'split', role: 'separator', tabindex: 0, 'aria-orientation': 'vertical', 'data-split': name,
     'aria-label': c.label, 'aria-valuemin': c.min, 'aria-valuemax': c.max,
     title: 'Drag to resize. Double-click to reset.',
     style: `${c.end ? 'right' : 'left'}: calc(var(${c.v}, ${c.dflt}px) - 3px)`,
@@ -203,6 +203,9 @@ const S = {
   rtt: new Map(), // ping reply line id -> round trip (ms)
   versionAsked: new Set(),
   filesDir: null, // where the engine saves received files
+  ownPosition: null, // [position] from the configuration, or null
+  posNote: '', // result of the last Send my position
+  gps: null, // {source, state, why, beaconMin, fix: {lat, lon, at}} from [gps], or null
 };
 
 function loadPref(key, dflt) {
@@ -264,6 +267,8 @@ const Engine = {
         this.retry = 1000;
         S.me = hello.profile;
         S.filesDir = hello.filesDir || null;
+        S.ownPosition = hello.ownPosition || null;
+        S.gps = hello.gps || null;
         S.connected = true;
         S.lastError = '';
         await this.call('events.subscribe', { topics: [] });
@@ -405,6 +410,9 @@ function onEvent(topic, d) {
       // Shown in chat through the chat line that carried it.
       S.positions.set(d.callsign, d);
       break;
+    case 'gps.status':
+      S.gps = d;
+      break;
     case 'transfer.progress': {
       const prev = S.transfers.get(d.id);
       if (!prev || prev.state !== d.state) {
@@ -482,6 +490,7 @@ function fmtPos(lat, lon) {
 // ---------------------------------------------------------------- frame
 function renderAll() {
   renderRail();
+  renderRailPos();
   if (!S.connected && !['radios', 'sounds'].includes(S.view)) {
     renderConnect();
     return;
@@ -997,7 +1006,7 @@ function buildChat() {
       h('h2', {}, 'Heard'),
       h('ul', { class: 'stations', id: 'heard', 'aria-label': 'Heard stations. Right-click or press the menu key for actions.' }),
       h('p', { class: 'faint hint' }, 'Right-click for Ping all stations.'),
-      h('h2', {}, 'Waiting to send'), h('ul', { class: 'queue', id: 'queue' })));
+      h('h2', {}, 'Transfers in progress'), h('ul', { class: 'queue', id: 'queue' })));
   // Right-click anywhere in the Heard panel: actions for all stations, or
   // for the one under the pointer.
   $('aside', view).addEventListener('contextmenu', (e) => {
@@ -1170,14 +1179,19 @@ function updateChat(view) {
     p ? h('span', { class: `tag ${modeOf(p).mode}` }, modeOf(p).label) : h('span'), h('span', { class: 'ago' }, ago(s.lastHeard)));
   }) : [h('li', { class: 'faint' }, 'No stations heard yet')]));
   const active = [...S.transfers.values()].filter((t) => !['done', 'failed', 'cancelled'].includes(t.state));
-  $('#queue', view).replaceChildren(...(active.length ? active.map(transferCard) : [h('li', { class: 'faint' }, 'Nothing waiting')]));
+  $('#queue', view).replaceChildren(...(active.length ? active.map(transferCard) : [h('li', { class: 'faint' }, 'None')]));
+}
+
+// A transfer's state in words; the engine says "sending" for both directions.
+function xferWord(t) {
+  return ({ opening: 'Opening', offering: 'Offering' })[t.state] || (t.direction === 'send' ? 'Sending' : 'Receiving');
 }
 
 function transferCard(t) {
   const pctv = t.totalBytes ? Math.round((100 * t.doneBytes) / t.totalBytes) : 0;
   return h('li', {},
     h('div', { class: 'q1' }, h('span', {}, `${t.filename} ${t.direction === 'send' ? 'to' : 'from'} `, h('span', { class: 'call' }, t.peer)),
-      h('span', { class: 'st pending' }, t.state === 'opening' ? 'Opening' : t.state === 'offering' ? 'Offering' : t.direction === 'send' ? 'Sending' : 'Receiving')),
+      h('span', { class: 'st pending' }, xferWord(t))),
     h('div', { class: 'bar', role: 'progressbar', 'aria-valuenow': pctv, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': `${t.filename} progress` },
       h('span', { style: `width:${pctv}%` })),
     h('div', { class: 'q2' }, h('span', {}, xferStage(t)), h('span', {}, t.retries ? `${t.retries} retries` : ''),
@@ -1327,7 +1341,7 @@ function offerFile(file) {
           const confirmReflector = !!(port.route && port.route.scope === 'reflector');
           const t = await Engine.call('transfers.sendData', { portId: port.id, peer: dst, name: file.name, contentBase64: content, confirmReflector });
           S.transfers.set(t.id, t);
-          S.sys.push({ at: Date.now(), portId: port.id, peer: dst, who: 'File', text: [`Sending ${file.name} (${kb(file.size)}) to `, h('span', { class: 'call' }, dst), '. Progress is under Waiting to send.'] });
+          S.sys.push({ at: Date.now(), portId: port.id, peer: dst, who: 'File', text: [`Sending ${file.name} (${kb(file.size)}) to `, h('span', { class: 'call' }, dst), '. Progress is under Transfers in progress.'] });
           dlg.close();
           render();
         } catch (e) {
@@ -1382,7 +1396,7 @@ async function renderMessages(main) {
         h('div', { class: 'r3' }, stBadge(m.state)))) : [h('li', { class: 'faint' }, 'No messages here')])));
   const doc = h('section', { class: 'doc', 'aria-label': 'Message' });
   const delivery = h('aside', { class: 'delivery', 'aria-label': 'Delivery' });
-  main.replaceChildren(h('div', { class: 'msgview' }, list, doc, delivery, splitter('msgList'), splitter('msgSide')));
+  main.replaceChildren(h('div', { class: `msgview${S.composing ? ' composing' : ''}` }, list, h('div', { class: 'msgbody' }, doc, delivery), splitter('msgList'), splitter('msgSide')));
   if (S.composing) {
     doc.replaceChildren(composeForm());
     return;
@@ -1495,7 +1509,7 @@ function renderTransfers(main) {
           h('td', {}, t.state === 'done' ? h('span', { class: 'st ok', title: t.stateReason || '' }, t.direction === 'send' ? 'Handed off' : 'Received')
             : t.state === 'failed' ? h('span', { class: 'st fail', title: t.stateReason || '' }, t.stateReason || 'Failed')
             : h('span', { class: 'st pending', title: p && p.channel && p.channel.holdsTimers ? 'Timers are paused while the channel is held' : '' },
-              p && (routeHeld(p) || (p.channel && p.channel.holdsTimers)) ? `${t.state}, ${routeHeld(p) ? GATE_WORDS[p.route.gate] : channelWords(p)}`.toLowerCase().replace(/^./, (c) => c.toUpperCase()) : t.state)),
+              p && (routeHeld(p) || (p.channel && p.channel.holdsTimers)) ? `${xferWord(t)}, ${(routeHeld(p) ? GATE_WORDS[p.route.gate] : channelWords(p)).toLowerCase()}` : xferWord(t))),
           h('td', {}, h('div', { class: 'prog' }, h('div', { class: `bar ${p ? modeOf(p).mode : ''}`, role: 'progressbar', 'aria-valuenow': pctv, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': `${t.filename} progress` }, h('span', { style: `width:${pctv}%` })), h('span', { class: 'num' }, `${pctv}%`))),
           h('td', { class: 'num' }, t.retries),
           h('td', {}, active ? h('button', { class: 'btn quiet', onclick: () => cancelTransfer(t) }, 'Cancel')
@@ -1847,10 +1861,177 @@ async function restoreChatSends() {
 }
 
 // ---------------------------------------------------------------- stations
+// Positions arrive only when a station sends one (Send my position, or a
+// radio passing on D-PRS it heard). Ours is the live GPS fix ([gps]) when
+// fresh, else [position].
+const FIX_FRESH_MS = 120000;
+const gpsFresh = () => !!(S.gps && S.gps.fix && Date.now() - S.gps.fix.at <= FIX_FRESH_MS);
+
+function gpsWords() {
+  const g = S.gps;
+  if (!g) return null;
+  if (g.state === 'fix' && gpsFresh()) return `GPS ${fmtPos(g.fix.lat, g.fix.lon)}`;
+  if (g.state === 'down') return `GPS: ${g.why}`;
+  if (g.state === 'waiting') return 'GPS: waiting for the phone';
+  return `GPS: no fix${g.why ? ` (${g.why})` : ''}`;
+}
+
+function positionControls() {
+  if (!S.ownPosition && !S.gps) {
+    return h('span', { class: 'muted', style: 'margin-left:auto' },
+      'To send your position, add [position] or [gps] to your configuration file.');
+  }
+  const ports = S.ports.filter((p) => p.kind === 'serial' || p.kind === 'ratflector');
+  const via = h('select', { class: 'field', 'aria-label': 'Port for your position' },
+    ...ports.map((p) => h('option', { value: p.id }, p.name)));
+  const note = h('span', { class: 'muted', role: 'status' }, S.posNote);
+  const live = gpsFresh();
+  const mine = live ? S.gps.fix : S.ownPosition;
+  const btn = h('button', {
+    class: 'btn',
+    disabled: !mine,
+    title: mine
+      ? `Sends ${fmtPos(mine.lat, mine.lon)} (${live ? 'live GPS' : 'from [position]'}) to everyone as D-PRS`
+      : 'No GPS fix and no [position] to send',
+    onclick: async () => {
+      btn.disabled = true;
+      try {
+        const r = await Engine.call('stations.sendPosition', { portId: via.value });
+        S.posNote = `Sent ${r.source === 'gps' ? 'the GPS position' : 'your position'} to everyone on ${via.value} at ${hms(Date.now())}.`;
+      } catch (e) {
+        S.posNote = e.message;
+      } finally {
+        btn.disabled = false;
+        note.textContent = S.posNote;
+      }
+    },
+  }, 'Send my position');
+  return h('span', { style: 'margin-left:auto; display:flex; gap:var(--s4); align-items:center; min-width:0' },
+    note,
+    ports.length > 1 ? via : null, btn);
+}
+
+// What to set in GPS2IP when the phone sends to this computer
+// ([gps] listen, udp or websocket); '' otherwise.
+function gpsSendTo() {
+  const i = S.gps && S.gps.inbound;
+  if (!i) return '';
+  if (i.group) return `In GPS2IP choose UDP Push - Multicast, group ${i.group}, port ${i.port}.`;
+  const hosts = i.here.length ? i.here : ["this computer's address"];
+  if (i.proto === 'websocket') {
+    return `In GPS2IP choose WebSocket, server ${hosts.map((a) => `ws://${a}:${i.port}/`).join(' or ')}.`;
+  }
+  return `In GPS2IP choose ${i.proto === 'tcp' ? 'TCP Client' : 'UDP Client'}, address ${hosts.join(' or ')}, port ${i.port}.`;
+}
+
+// Maidenhead grid locator, 6 characters (EM73tr).
+function gridSquare(lat, lon) {
+  const x = Math.min(Math.max(lon + 180, 0), 359.99999);
+  const y = Math.min(Math.max(lat + 90, 0), 179.99999);
+  const up = 'ABCDEFGHIJKLMNOPQR';
+  const lo = 'abcdefghijklmnopqrstuvwx';
+  return up[Math.floor(x / 20)] + up[Math.floor(y / 10)] +
+    Math.floor((x % 20) / 2) + Math.floor(y % 10) +
+    lo[Math.floor((x % 2) * 12)] + lo[Math.floor((y % 1) * 24)];
+}
+
+const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+
+// Coordinates to about a metre.
+function fmtPosFine(lat, lon) {
+  return `${Math.abs(lat).toFixed(5)} ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(5)} ${lon >= 0 ? 'E' : 'W'}`;
+}
+
+// "12 s ago" that the clock below keeps current without a re-render.
+function agoSpan(at) {
+  return h('span', { 'data-ago': at }, `${ago(at)} ago`);
+}
+
+// This station's position: the live GPS fix, or [position]; where it came
+// from, how old it is, and when we last sent it.
+function myPosition() {
+  const g = S.gps;
+  if (!g && !S.ownPosition) return null;
+  const live = gpsFresh();
+  const f = g && g.fix;
+  const p = live ? f : (S.ownPosition || f);
+  const fromConfig = !live && !!S.ownPosition;
+  const items = [];
+  const item = (label, ...value) => items.push(h('div', { class: 'mypos-item' },
+    h('dt', {}, label), h('dd', {}, ...value)));
+  if (p) {
+    item('Position', h('span', { class: live || fromConfig ? '' : 'stale' }, fmtPosFine(p.lat, p.lon)));
+    item('Grid', gridSquare(p.lat, p.lon));
+  } else {
+    item('Position', 'No GPS fix yet');
+  }
+  if (live) {
+    if (f.altM != null) item('Altitude', `${Math.round(f.altM)} m (${Math.round(f.altM * 3.28084)} ft)`);
+    if (f.speedKmh != null) item('Speed', `${Math.round(f.speedKmh)} km/h (${Math.round(f.speedKmh / 1.609344)} mph)`);
+    if (f.courseDeg != null && f.speedKmh != null && f.speedKmh >= 2) {
+      item('Course', `${Math.round(f.courseDeg)}° ${COMPASS[Math.round(f.courseDeg / 22.5) % 16]}`);
+    }
+  }
+  if (live) {
+    // A fix under 2 minutes old is still sent after the link drops.
+    const now = g.state === 'fix' ? '' : `; now ${gpsWords().replace(/^GPS: /, '')}`;
+    item('Source', 'GPS fix ', agoSpan(f.at), g.device ? ` (${g.device})` : '', now);
+  } else if (g) {
+    const state = gpsWords().replace(/^GPS: /, '');
+    item('Source', fromConfig ? `[position] in the configuration file, because the GPS has ${f ? 'no fix now' : 'no fix'}` : `GPS: ${state}`);
+    if (f && !fromConfig) item('Last fix', agoSpan(f.at));
+  } else {
+    item('Source', '[position] in the configuration file');
+  }
+  const sent = S.positions.get(S.me);
+  item('Last sent', sent ? h('span', {}, `${hms(sent.receivedAt)} (`, agoSpan(sent.receivedAt), ')') : 'Not sent yet');
+  if (g && g.beaconMin) item('Automatic', `every ${g.beaconMin} min after moving 200 m`);
+  const hint = !live && gpsSendTo();
+  const down = g && !live && g.state === 'down';
+  return h('section', { class: 'mypos', 'aria-label': 'My position' },
+    h('h2', {}, `${S.me} (this station)`),
+    h('dl', {}, ...items),
+    down ? h('p', { class: 'error-text' }, g.why) : null,
+    hint ? h('p', { class: 'muted' }, hint) : null);
+}
+
+// The position at the foot of the section list, on every view.
+function renderRailPos() {
+  const el = $('#rail-pos');
+  if (!el) return;
+  const g = S.gps;
+  const live = gpsFresh();
+  const p = live ? g.fix : S.ownPosition;
+  if (!S.connected || (!g && !S.ownPosition)) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  const what = live ? 'GPS' : g ? (g.state === 'down' ? 'GPS down' : 'GPS: no fix') : 'Fixed position';
+  el.replaceChildren(...[
+    h('span', { class: live && g.state === 'fix' ? 'rail-pos-head live' : 'rail-pos-head' }, what, live ? h('span', {}, ' ', agoSpan(g.fix.at)) : null),
+    p && h('span', {}, fmtPos(p.lat, p.lon)),
+    p && h('span', {}, gridSquare(p.lat, p.lon)),
+  ].filter(Boolean));
+  el.title = p ? `${fmtPosFine(p.lat, p.lon)}${live && g.device ? ` from ${g.device}` : ''}` : (g ? g.why : '');
+}
+
+// Keep "ago" current, and redraw when a fix goes stale.
+let lastFresh = false;
+setInterval(() => {
+  for (const e of document.querySelectorAll('[data-ago]')) e.textContent = `${ago(+e.dataset.ago)} ago`;
+  const fresh = gpsFresh();
+  if (fresh !== lastFresh) {
+    lastFresh = fresh;
+    render();
+  }
+}, 1000);
+
 function renderStations(main) {
   const rows = [...S.stations.values()].sort((a, b) => (b.lastHeard || 0) - (a.lastHeard || 0));
-  main.replaceChildren(h('div', { class: 'xfer', style: 'grid-template-rows: 44px 1fr' },
-    h('div', { class: 'pane-head' }, h('h1', {}, 'Stations')),
+  main.replaceChildren(h('div', { class: 'xfer', style: 'grid-template-rows: 44px auto 1fr' },
+    h('div', { class: 'pane-head' }, h('h1', {}, 'Stations'), positionControls()),
+    myPosition() || h('div'),
     h('div', { class: 'tablewrap' }, rows.length ? h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, ...['Callsign', 'Last heard', 'Software', 'Position', 'Comment'].map((c) => h('th', { scope: 'col' }, c)))),
       h('tbody', {}, ...rows.map((s) => {

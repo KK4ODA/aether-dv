@@ -482,6 +482,173 @@ pub fn bearing_deg(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     (y.atan2(x).to_degrees() + 360.0) % 360.0
 }
 
+/// One fix from a GPS receiver's own NMEA output (no station line), as a
+/// USB GPS or a phone app such as GPS2IP sends it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fix {
+    pub lat: f64,
+    pub lon: f64,
+    pub alt_m: Option<f64>,
+    pub course_deg: Option<f64>,
+    pub speed_kmh: Option<f64>,
+    /// Time of day of the fix (UTC seconds since midnight).
+    pub utc_secs: Option<u32>,
+}
+
+/// Parse one `$xxGGA` or `$xxRMC` sentence (any talker: GP, GN, GL, GA,
+/// BD). `None` for other sentence types, which a receiver sends too
+/// (GSA, GSV, VTG ...). Errors say why a GGA/RMC sentence has no fix.
+pub fn parse_fix(sentence: &str) -> Option<Result<Fix, GeoError>> {
+    let line = sentence.trim();
+    let kind = line.get(3..6)?;
+    if !line.starts_with('$') || !matches!(kind, "GGA" | "RMC") {
+        return None;
+    }
+    Some(fix_fields(line, kind))
+}
+
+fn fix_fields(line: &str, kind: &str) -> Result<Fix, GeoError> {
+    let body = verify_nmea(line)?;
+    let f: Vec<&str> = body.split(',').collect();
+    let need = if kind == "GGA" { 10 } else { 9 };
+    if f.len() < need {
+        return Err(GeoError::Malformed("too few fields"));
+    }
+    let fix = if kind == "GGA" {
+        if f[6].is_empty() || f[6] == "0" || f[2].is_empty() {
+            return Err(GeoError::NoFix("GGA fix quality 0"));
+        }
+        Fix {
+            lat: nmea_to_deg(f[2], f[3])?,
+            lon: nmea_to_deg(f[4], f[5])?,
+            alt_m: f[9].parse().ok(),
+            course_deg: None,
+            speed_kmh: None,
+            utc_secs: hhmmss(f[1]),
+        }
+    } else {
+        if f[2] != "A" {
+            return Err(GeoError::NoFix("RMC status is void"));
+        }
+        Fix {
+            lat: nmea_to_deg(f[3], f[4])?,
+            lon: nmea_to_deg(f[5], f[6])?,
+            alt_m: None,
+            course_deg: f[8].parse().ok(),
+            speed_kmh: f[7].parse::<f64>().ok().map(|kn| kn * 1.852),
+            utc_secs: hhmmss(f[1]),
+        }
+    };
+    if !(-90.0..=90.0).contains(&fix.lat) || !(-180.0..=180.0).contains(&fix.lon) {
+        return Err(GeoError::NoFix("coordinates out of range"));
+    }
+    Ok(fix)
+}
+
+/// Splits a byte stream into lines (`\n` or `\r` ends one). Lines longer
+/// than an NMEA sentence can be are dropped, so noise can't grow memory.
+#[derive(Debug, Default)]
+pub struct Lines {
+    buf: Vec<u8>,
+    overlong: bool,
+}
+
+impl Lines {
+    const MAX: usize = 200;
+
+    pub fn feed(&mut self, bytes: &[u8]) -> Vec<String> {
+        let mut out = Vec::new();
+        for &b in bytes {
+            if b == b'\n' || b == b'\r' {
+                if !self.buf.is_empty() && !self.overlong {
+                    out.push(String::from_utf8_lossy(&self.buf).into_owned());
+                }
+                self.buf.clear();
+                self.overlong = false;
+            } else if self.buf.len() < Self::MAX {
+                self.buf.push(b);
+            } else {
+                self.overlong = true;
+            }
+        }
+        out
+    }
+}
+
+/// A TAIP position and velocity report (`>RPV...<`, Trimble ASCII
+/// Interface Protocol), as GPS2IP sends in its "TAIP UDP Server" mode.
+/// Other text, and other TAIP messages, give `None`.
+///
+/// After `>RPV`: GPS seconds of the day (5), latitude `+DDddddd` (8),
+/// longitude `+DDDddddd` (9), speed in mph (3), heading (3), fix source
+/// (1; 9 = none) and age (1; 0 = none). An optional `;*hh` checksum is
+/// the XOR of everything from `>` through `*`.
+pub fn parse_taip(msg: &str) -> Option<Result<Fix, GeoError>> {
+    let at = msg.find(">RPV")?;
+    let m = &msg[at..];
+    let body = &m[..m.find('<').unwrap_or(m.len())];
+    Some(taip_fields(body))
+}
+
+fn taip_fields(body: &str) -> Result<Fix, GeoError> {
+    if !body.is_ascii() {
+        return Err(GeoError::Malformed("TAIP: not ASCII"));
+    }
+    if let Some(star) = body.rfind(";*") {
+        let sent = body[star + 2..].trim().to_ascii_uppercase();
+        let computed = format!("{:02X}", xor_checksum(&body[..star + 2]));
+        if sent != computed {
+            return Err(GeoError::Checksum { sent, computed });
+        }
+    }
+    let d = body[4..].split(';').next().unwrap_or("");
+    if d.len() < 30 {
+        return Err(GeoError::Malformed("TAIP PV too short"));
+    }
+    let int = |r: std::ops::Range<usize>| {
+        d[r].parse::<i64>()
+            .map_err(|_| GeoError::Malformed("TAIP PV field"))
+    };
+    if &d[28..29] == "9" || &d[29..30] == "0" {
+        return Err(GeoError::NoFix("TAIP: no fix"));
+    }
+    let fix = Fix {
+        lat: int(5..13)? as f64 / 1e5,
+        lon: int(13..22)? as f64 / 1e5,
+        alt_m: None,
+        course_deg: Some(int(25..28)? as f64),
+        speed_kmh: Some(int(22..25)? as f64 * 1.609_344),
+        utc_secs: u32::try_from(int(0..5)?).ok(),
+    };
+    if !(-90.0..=90.0).contains(&fix.lat) || !(-180.0..=180.0).contains(&fix.lon) {
+        return Err(GeoError::NoFix("coordinates out of range"));
+    }
+    Ok(fix)
+}
+
+/// NMEA sentences (`$...*hh`) found anywhere in `text`, for sources that
+/// wrap them (in JSON, say) or put several on one line.
+pub fn nmea_in(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('$') {
+        rest = &rest[i..];
+        let Some(star) = rest.find('*') else { break };
+        let end = star + 3;
+        match rest.get(..end) {
+            Some(s)
+                if !s[1..].contains('$')
+                    && s[star + 1..].bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                out.push(s);
+                rest = &rest[end..];
+            }
+            _ => rest = &rest[1..],
+        }
+    }
+    out
+}
+
 /// Extracts position sentences from a radio's raw output outside frames
 /// (GPS-TX), as `transport.py` `_match_gps` does. Bounded buffer.
 #[derive(Debug, Default)]
@@ -763,6 +930,84 @@ mod tests {
             }
             assert!(sc.buf.len() <= Scanner::MAX);
         }
+    }
+
+    #[test]
+    fn taip_position_reports() {
+        // The example in Trimble's TAIP manual.
+        let f = parse_taip(">RPV15714+3739438-1220384601512612;ID=1234;*7F<")
+            .unwrap()
+            .unwrap();
+        assert!((f.lat - 37.39438).abs() < 1e-9 && (f.lon + 122.03846).abs() < 1e-9);
+        assert_eq!((f.course_deg, f.utc_secs), (Some(126.0), Some(15714)));
+        assert!((f.speed_kmh.unwrap() - 15.0 * 1.609_344).abs() < 1e-9);
+        // No checksum is fine; a wrong one, no fix, or damage is not.
+        assert!(parse_taip(">RPV15714+3739438-1220384601512612<")
+            .unwrap()
+            .is_ok());
+        assert!(matches!(
+            parse_taip(">RPV15714+3739438-1220384601512612;ID=1234;*7E<"),
+            Some(Err(GeoError::Checksum { .. }))
+        ));
+        assert!(matches!(
+            parse_taip(">RPV15714+3739438-1220384601512690<"),
+            Some(Err(GeoError::NoFix(_)))
+        ));
+        assert!(parse_taip(">RPV1571<").unwrap().is_err());
+        assert!(parse_taip(">RPV15714+3739438-12203846015126é2<")
+            .unwrap()
+            .is_err());
+        assert!(parse_taip(">RLN...<").is_none() && parse_taip("$GPGGA").is_none());
+    }
+
+    #[test]
+    fn nmea_found_inside_other_text() {
+        let t = r#"{"nmea":"$GPGGA,1,2*4A","x":"$bad*zz $GPRMC,3*1F"}"#;
+        assert_eq!(nmea_in(t), vec!["$GPGGA,1,2*4A", "$GPRMC,3*1F"]);
+        assert!(nmea_in("no dollars * here $ and $X*").is_empty());
+    }
+
+    #[test]
+    fn fixes_from_a_gps_receiver() {
+        // u-blox style output, GN talker; checksums computed here.
+        let mk = |body: &str| format!("${body}*{:02X}", xor_checksum(body));
+        let gga = mk("GNGGA,192412.00,3344.940,N,08423.280,W,1,08,1.0,312.4,M,-31.0,M,,");
+        let f = parse_fix(&gga).unwrap().unwrap();
+        assert!(close(f.lat, 33.0 + 44.94 / 60.0) && close(f.lon, -(84.0 + 23.28 / 60.0)));
+        assert_eq!(
+            (f.alt_m, f.utc_secs),
+            (Some(312.4), Some(19 * 3600 + 24 * 60 + 12))
+        );
+        let rmc = mk("GPRMC,192412,A,3344.940,N,08423.280,W,10.0,45.0,081226,,,A");
+        let f = parse_fix(&rmc).unwrap().unwrap();
+        assert_eq!(f.course_deg, Some(45.0));
+        assert!(close(f.speed_kmh.unwrap(), 18.52));
+        // No fix yet, as receivers send at start-up.
+        let void = mk("GPRMC,192412,V,,,,,,,081226,,,N");
+        assert!(matches!(parse_fix(&void), Some(Err(GeoError::NoFix(_)))));
+        let nofix = mk("GPGGA,192412,,,,,0,00,99.9,,,,,,");
+        assert!(matches!(parse_fix(&nofix), Some(Err(GeoError::NoFix(_)))));
+        // Other sentences are not fixes; a damaged one fails its checksum.
+        assert_eq!(parse_fix(&mk("GPGSV,3,1,11,03,03,111,00")), None);
+        assert!(matches!(
+            parse_fix(&gga.replace("3344", "3345")),
+            Some(Err(GeoError::Checksum { .. }))
+        ));
+        assert_eq!(parse_fix("$G"), None);
+    }
+
+    #[test]
+    fn lines_split_a_stream_and_drop_noise() {
+        let mut l = Lines::default();
+        assert!(l.feed(b"$GPGGA,1").is_empty());
+        assert_eq!(
+            l.feed(b"23*00\r\n$GPRMC\n"),
+            vec!["$GPGGA,123*00", "$GPRMC"]
+        );
+        let mut noise = vec![b'x'; 5000];
+        noise.extend_from_slice(b"\n$OK\n");
+        assert_eq!(l.feed(&noise), vec!["$OK"]);
+        assert_eq!(l.feed(&[0xFF, b'\n']), vec!["\u{FFFD}"]);
     }
 
     #[test]

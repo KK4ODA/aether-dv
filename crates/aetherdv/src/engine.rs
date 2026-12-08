@@ -371,6 +371,8 @@ struct Engine {
     config_summary: Value,
     /// Radio GPS-TX output extraction, per serial port.
     scanners: HashMap<String, aether_geo::Scanner>,
+    /// Live position from `[gps]`, if configured.
+    gps: Option<positions::GpsState>,
     own_position: Option<crate::config::PositionConfig>,
     /// A radio test in progress (`diag.testStart`).
     test: Option<diag::TestSession>,
@@ -665,6 +667,8 @@ impl Engine {
                     "engineVersion": crate::station::VERSION, "apiVersion": crate::api::API_VERSION,
                     "profile": self.station.callsign, "uptimeMs": self.started.elapsed().as_millis() as u64,
                     "filesDir": self.files_dir,
+                    "ownPosition": self.own_position.as_ref().map(|p| json!({ "lat": p.lat, "lon": p.lon, "comment": p.comment })),
+                    "gps": self.gps.as_ref().map(positions::GpsState::json),
                 })));
             }
             Cmd::Ports(r) => {
@@ -1016,6 +1020,7 @@ impl Engine {
         self.route_tick().await;
         self.receipts_tick().await;
         self.access_check_tick();
+        self.gps_beacon_tick().await;
         let effs = self.xfers.poll(self.now());
         self.apply_xfer(effs).await;
         self.xfers.reap();
@@ -1558,6 +1563,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
     let mut engine = Engine {
         evt_tx: evt_tx.clone(),
         scanners: HashMap::new(),
+        gps: cfg.gps.clone().map(positions::GpsState::new),
         own_position: cfg.position.clone(),
         test: None,
         capture_dir,
@@ -1591,7 +1597,13 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
             }
         }
     }
+    let (gps_tx, mut gps_rx) = mpsc::channel::<crate::gps::GpsEvt>(64);
+    if let Some(g) = &cfg.gps {
+        engine.log("info", None, &format!("GPS: reading {}", g.source()));
+        crate::gps::spawn(g, gps_tx.clone());
+    }
     tokio::spawn(async move {
+        let _gps_tx = gps_tx; // keeps gps_rx open without a GPS
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -1599,6 +1611,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 _ = tick.tick() => engine.tick().await,
                 Some(e) = evt_rx.recv() => engine.on_port_evt(e).await,
                 Some((port, e)) = civ_evt_rx.recv() => engine.on_civ_evt(port, e).await,
+                Some(e) = gps_rx.recv() => engine.on_gps(e),
                 c = cmd_rx.recv() => match c {
                     Some(c) => engine.on_cmd(c).await,
                     None => break,
