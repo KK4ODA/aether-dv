@@ -193,3 +193,20 @@ Same test with `dtr = true` and `rts = true`: one 264-byte burst in 2 overs took
 The bytes waited in Aether DV, not in the radio. Up to 0.3.14 the serial port had a reader thread and a writer thread on one handle. serialport opens a Windows COM port for synchronous I/O, and Windows runs one call at a time on such a handle, even on a duplicate. The reader started a new read the moment the last one ended, so the writer could wait minutes for its turn. When the bytes did get through, the radio keyed at once, as it did on text pasted from PuTTY. The CI-V port has always used one thread, and it never waited. wezterm's serial code and kioto-serial describe the same Windows behaviour. Linux and macOS do not serialize these calls, which is why the pseudo-terminal tests never showed it. The holds of up to 38 s on WX4GPB C in F1 and the "radio held data on USB (B)" row above are the same fault.
 
 **Fixed in 0.3.15:** one thread owns the data port and takes turns: it reads for at most 10 ms, then writes whatever is waiting. A write now starts within 10 ms of hand-off.
+
+## 2026-12-08: 0.3.15 through W4DOC C, IC-9700 and TM-D750
+
+Both stations ran 0.3.15 on Windows. The fix worked: every IC-9700 write reached the radio in 0.01 to 0.02 s (multi-over bursts: 1.65 and 3.08 s, the planned gaps between overs), and it keyed 0.04 to 0.30 s after hand-off. A file transfer from the TM-D750 completed. (The D750 station's clock started 24.2 s after the IC-9700's; times below are on the IC-9700's clock.)
+
+| Result | Measured |
+|---|---|
+| IC-9700 key-up | mean 0.14 s, max 0.30 s (5 single overs) |
+| IC-9700 multi-over bursts at the D750 | 2 of 2 whole (572 B in 3 overs, 261 B in 2) |
+| D750 multi-over bursts at the IC-9700 | 2 of 6 whole. The later overs of the 343, 264 and 265 B bursts were lost; 996 of the file's 1588 B arrived |
+| Receipts from the IC-9700 | 30.0 s after the D750's line, twice (rx 41.0, tx 71.0; rx 277.1, tx 307.1) |
+
+The receipts waited for overs that never came. The D750's line was rebuilt from its first over, but its last packet was in the lost second over, so the IC-9700 held its own transmissions for the full 30 s incoming wait. That wait dated from the Windows write delays. The receipt had also waited 10 s for a reply to ride on.
+
+**Fixed in 0.3.16:** the incoming wait is 6 s and the ride time 2 s. A receipt should now go out about 4 to 10 s after the line arrives.
+
+**Open:** why the TM-D750's later overs are lost through W4DOC C while the IC-9700's arrive. The D750 has no CI-V, so its key-up and air times are not recorded.

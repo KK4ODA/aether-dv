@@ -162,9 +162,12 @@ pub fn ecc_items(wire: &[u8], cap: Option<usize>, receipts: &[u16]) -> Option<Ec
 }
 
 /// How long to wait for the rest of another station's error-corrected
-/// frame after its last packet arrived. The IC-9700 held its second over
-/// 14 s through WX4GPB C (2026-12-04), and up to 29 s before (2026-12-03).
-pub const INCOMING_WAIT_MS: u64 = 30_000;
+/// frame after its last packet arrived. A sender writes its next over
+/// 0.4 s after the last one's air time; on 2026-12-08 the next over
+/// arrived 1 to 2.3 s after the last. This was 30 s while Windows held
+/// the writes of 0.3.14 and earlier for 14 to 134 s; then a receipt
+/// waited 30 s each time the sender's last over was lost.
+pub const INCOMING_WAIT_MS: u64 = 6_000;
 
 /// Frames the error-correcting decoder completed, as port events.
 fn deliver_ecc(
