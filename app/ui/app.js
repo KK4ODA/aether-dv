@@ -844,12 +844,15 @@ function lineState(l) {
           onclick: () => Engine.call('chat.resend', { id: l.id }).catch((e) => alert(e.message)),
         }, 'Send again')];
       }
-      return h('span', {
-        class: 'st unknown',
-        title: l.dst === 'CQCQCQ'
-          ? `Broadcast chat cannot be confirmed. It was transmitted on ${port ? port.name : l.portId}.`
-          : 'Transmitted. D-RATS chat has no delivery receipt.',
-      }, 'Transmitted');
+      // A line to everyone is done once it is on the air: no receipt is
+      // coming, so it shows as finished, not as waiting.
+      if (l.dst === 'CQCQCQ') {
+        return h('span', {
+          class: 'st ok',
+          title: `Transmitted to everyone on ${port ? port.name : l.portId}. Lines to everyone get no receipt.`,
+        }, 'Transmitted');
+      }
+      return h('span', { class: 'st unknown', title: 'Transmitted. D-RATS chat has no delivery receipt.' }, 'Transmitted');
     case 'failed':
       return l.txReason === 'cancelled' ? h('span', { class: 'st unknown' }, 'Cancelled') : h('span', { class: 'st fail' }, 'Not sent');
     default:

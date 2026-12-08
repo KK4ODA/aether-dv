@@ -18,7 +18,9 @@ use aether_ddt2::session::{chat, id as session_id, CQCQCQ};
 /// Largest `chat_sends`: the first transmission and two resends.
 pub const MAX_CHAT_SENDS: u32 = 3;
 /// How long receipts wait for a chat line to the same station to ride on.
-const RIDE_MS: u64 = 10_000;
+/// Short: the sender waits for the receipt, and operators rarely answer
+/// within seconds (2026-12-08: it was 10 s).
+const RIDE_MS: u64 = 2_000;
 /// A line without a receipt can be sent again, and a receipt that arrives
 /// after we gave up still counts, this long.
 const LATE_MS: u64 = 86_400_000;
