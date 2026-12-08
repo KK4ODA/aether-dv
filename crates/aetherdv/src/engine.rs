@@ -683,7 +683,20 @@ impl Engine {
                 let res = self
                     .store
                     .chat_history(port.as_deref(), None, limit.min(1000))
-                    .map(|v| Value::Array(v.iter().map(chat_json).collect()))
+                    .map(|v| {
+                        // With the receipt state, as `chat.line` carries it:
+                        // a reload must not turn "Waiting for receipt" or
+                        // "No receipt" into plain "Transmitted".
+                        Value::Array(
+                            v.iter()
+                                .map(|l| {
+                                    let mut j = chat_json(l);
+                                    self.receipt_fields(l.id, &mut j);
+                                    j
+                                })
+                                .collect(),
+                        )
+                    })
                     .map_err(|e| ApiError::new(E_INTERNAL, e.to_string()));
                 let _ = reply.send(res);
             }

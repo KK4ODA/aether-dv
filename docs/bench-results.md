@@ -166,3 +166,18 @@ TM-D750 in the forest as KK4ODA-1 (Data mode, `mode = "fast"`, `piece_bytes = 18
 **Fixed in 0.3.12:** a "voice" report up to 1 s long within 20 s of another station's data counts as that station's next over, and error-corrected packets that complete no new frame (resent copies, parity overs) count as data too: neither starts a voice hold. Through a repeater, file and form transfers wait 60 s for an answer before asking again (was 8 to 15 s for the session request, 12 s for acknowledgements).
 
 **Next:** F1's file transfer again. Raise `receipt_wait_s` to about 120 on the TM-D750 through the repeater.
+
+## 2026-12-07: IC-9700 keying with DATA Function changed (0.3.13)
+
+IC-9700 on firmware 1.50 through W4DOC C, Fast Data, error-corrected frames. The radio's **DATA Function** ([DATA] jack) had been changed from DV Data to GPS/Weather, and **CI-V Transceive** turned ON.
+
+| Result | Evidence |
+|---|---|
+| The radio held data on USB (B) for minutes | A burst handed to the radio was taken 175.9 s later (`write_wait`). The next one, 347 B in 2 overs, was not taken in the 32 s left of the test. No XOFF was in force for at least 24 s of that wait, on a clear channel. |
+| It transmitted only three times, 0.6 to 0.7 s each | Frequency reports in pairs at 14.8/15.4, 39.2/39.8 and 52.2/52.9 s (CI-V Transceive reports the duplex shift at key-up and key-down; inferred, since polling pauses during writes). |
+| It heard its own over's tail from the repeater | 43 B at 39.8 s, 0.1 s after key-down; the radio's message log named KK4ODA. |
+| Chat lines stayed **Queued** | A line shows as sent only after the radio takes the whole write. |
+
+With **DATA Function** back on DV Data, the radio keyed normally and the lines moved on to **Waiting for receipt**. Keep **DATA Function = DV Data** on the IC-9700; the cause inside the radio is unknown. **CI-V Transceive** goes back to OFF, as the radio guide says: when ON, every key-up and key-down makes the engine read the route again over CI-V.
+
+**Fixed in 0.3.14:** `chat.history` now carries the receipt state, so reloading the chat (switching tabs) no longer turns **Waiting for receipt** or **No receipt** into plain **Transmitted**.
