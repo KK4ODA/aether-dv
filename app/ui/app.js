@@ -490,6 +490,7 @@ function fmtPos(lat, lon) {
 // ---------------------------------------------------------------- frame
 function renderAll() {
   renderRail();
+  renderRailPos();
   if (!S.connected && !['radios', 'sounds'].includes(S.view)) {
     renderConnect();
     return;
@@ -1884,7 +1885,6 @@ function positionControls() {
   const via = h('select', { class: 'field', 'aria-label': 'Port for your position' },
     ...ports.map((p) => h('option', { value: p.id }, p.name)));
   const note = h('span', { class: 'muted', role: 'status' }, S.posNote);
-  const gps = gpsWords();
   const live = gpsFresh();
   const mine = live ? S.gps.fix : S.ownPosition;
   const btn = h('button', {
@@ -1908,7 +1908,6 @@ function positionControls() {
   }, 'Send my position');
   return h('span', { style: 'margin-left:auto; display:flex; gap:var(--s4); align-items:center; min-width:0' },
     note,
-    gps ? h('span', { class: S.gps.state === 'down' ? 'error-text' : 'muted', title: `${S.gps.source}${S.gps.beaconMin ? `. Sends automatically every ${S.gps.beaconMin} min after moving 200 m.` : ''}` }, gps) : null,
     ports.length > 1 ? via : null, btn);
 }
 
@@ -1925,30 +1924,117 @@ function gpsSendTo() {
   return `In GPS2IP choose ${i.proto === 'tcp' ? 'TCP Client' : 'UDP Client'}, address ${hosts.join(' or ')}, port ${i.port}.`;
 }
 
-// This station's own rows: the live fix, or [position], and while there
-// is no fix, what to set on the phone.
-function ownRows() {
-  const hint = !gpsFresh() && gpsSendTo();
-  return [ownRow(), hint ? h('tr', {}, h('td', { colspan: 5, class: 'muted' }, hint)) : null];
+// Maidenhead grid locator, 6 characters (EM73tr).
+function gridSquare(lat, lon) {
+  const x = Math.min(Math.max(lon + 180, 0), 359.99999);
+  const y = Math.min(Math.max(lat + 90, 0), 179.99999);
+  const up = 'ABCDEFGHIJKLMNOPQR';
+  const lo = 'abcdefghijklmnopqrstuvwx';
+  return up[Math.floor(x / 20)] + up[Math.floor(y / 10)] +
+    Math.floor((x % 20) / 2) + Math.floor(y % 10) +
+    lo[Math.floor((x % 2) * 12)] + lo[Math.floor((y % 1) * 24)];
 }
 
-function ownRow() {
-  const live = gpsFresh();
-  const p = live ? S.gps.fix : S.ownPosition;
-  if (!p && !S.gps) return null;
-  return h('tr', {}, h('td', { class: 'call' }, `${S.me} (this station)`),
-    h('td', {}, live ? `GPS ${ago(S.gps.fix.at)} ago` : ''), h('td', {}, 'Aether DV'),
-    h('td', {}, p ? fmtPos(p.lat, p.lon) : 'No GPS fix'),
-    h('td', {}, (S.gps && S.gps.comment) || (S.ownPosition && S.ownPosition.comment) || ''));
+const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+
+// Coordinates to about a metre.
+function fmtPosFine(lat, lon) {
+  return `${Math.abs(lat).toFixed(5)} ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(5)} ${lon >= 0 ? 'E' : 'W'}`;
 }
+
+// "12 s ago" that the clock below keeps current without a re-render.
+function agoSpan(at) {
+  return h('span', { 'data-ago': at }, `${ago(at)} ago`);
+}
+
+// This station's position: the live GPS fix, or [position]; where it came
+// from, how old it is, and when we last sent it.
+function myPosition() {
+  const g = S.gps;
+  if (!g && !S.ownPosition) return null;
+  const live = gpsFresh();
+  const f = g && g.fix;
+  const p = live ? f : (S.ownPosition || f);
+  const fromConfig = !live && !!S.ownPosition;
+  const items = [];
+  const item = (label, ...value) => items.push(h('div', { class: 'mypos-item' },
+    h('dt', {}, label), h('dd', {}, ...value)));
+  if (p) {
+    item('Position', h('span', { class: live || fromConfig ? '' : 'stale' }, fmtPosFine(p.lat, p.lon)));
+    item('Grid', gridSquare(p.lat, p.lon));
+  } else {
+    item('Position', 'No GPS fix yet');
+  }
+  if (live) {
+    if (f.altM != null) item('Altitude', `${Math.round(f.altM)} m (${Math.round(f.altM * 3.28084)} ft)`);
+    if (f.speedKmh != null) item('Speed', `${Math.round(f.speedKmh)} km/h (${Math.round(f.speedKmh / 1.609344)} mph)`);
+    if (f.courseDeg != null && f.speedKmh != null && f.speedKmh >= 2) {
+      item('Course', `${Math.round(f.courseDeg)}° ${COMPASS[Math.round(f.courseDeg / 22.5) % 16]}`);
+    }
+  }
+  if (live) {
+    // A fix under 2 minutes old is still sent after the link drops.
+    const now = g.state === 'fix' ? '' : `; now ${gpsWords().replace(/^GPS: /, '')}`;
+    item('Source', 'GPS fix ', agoSpan(f.at), g.device ? ` (${g.device})` : '', now);
+  } else if (g) {
+    const state = gpsWords().replace(/^GPS: /, '');
+    item('Source', fromConfig ? `[position] in the configuration file, because the GPS has ${f ? 'no fix now' : 'no fix'}` : `GPS: ${state}`);
+    if (f && !fromConfig) item('Last fix', agoSpan(f.at));
+  } else {
+    item('Source', '[position] in the configuration file');
+  }
+  const sent = S.positions.get(S.me);
+  item('Last sent', sent ? h('span', {}, `${hms(sent.receivedAt)} (`, agoSpan(sent.receivedAt), ')') : 'Not sent yet');
+  if (g && g.beaconMin) item('Automatic', `every ${g.beaconMin} min after moving 200 m`);
+  const hint = !live && gpsSendTo();
+  const down = g && !live && g.state === 'down';
+  return h('section', { class: 'mypos', 'aria-label': 'My position' },
+    h('h2', {}, `${S.me} (this station)`),
+    h('dl', {}, ...items),
+    down ? h('p', { class: 'error-text' }, g.why) : null,
+    hint ? h('p', { class: 'muted' }, hint) : null);
+}
+
+// The position at the foot of the section list, on every view.
+function renderRailPos() {
+  const el = $('#rail-pos');
+  if (!el) return;
+  const g = S.gps;
+  const live = gpsFresh();
+  const p = live ? g.fix : S.ownPosition;
+  if (!S.connected || (!g && !S.ownPosition)) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  const what = live ? 'GPS' : g ? (g.state === 'down' ? 'GPS down' : 'GPS: no fix') : 'Fixed position';
+  el.replaceChildren(...[
+    h('span', { class: live && g.state === 'fix' ? 'rail-pos-head live' : 'rail-pos-head' }, what, live ? h('span', {}, ' ', agoSpan(g.fix.at)) : null),
+    p && h('span', {}, fmtPos(p.lat, p.lon)),
+    p && h('span', {}, gridSquare(p.lat, p.lon)),
+  ].filter(Boolean));
+  el.title = p ? `${fmtPosFine(p.lat, p.lon)}${live && g.device ? ` from ${g.device}` : ''}` : (g ? g.why : '');
+}
+
+// Keep "ago" current, and redraw when a fix goes stale.
+let lastFresh = false;
+setInterval(() => {
+  for (const e of document.querySelectorAll('[data-ago]')) e.textContent = `${ago(+e.dataset.ago)} ago`;
+  const fresh = gpsFresh();
+  if (fresh !== lastFresh) {
+    lastFresh = fresh;
+    render();
+  }
+}, 1000);
 
 function renderStations(main) {
   const rows = [...S.stations.values()].sort((a, b) => (b.lastHeard || 0) - (a.lastHeard || 0));
-  main.replaceChildren(h('div', { class: 'xfer', style: 'grid-template-rows: 44px 1fr' },
+  main.replaceChildren(h('div', { class: 'xfer', style: 'grid-template-rows: 44px auto 1fr' },
     h('div', { class: 'pane-head' }, h('h1', {}, 'Stations'), positionControls()),
-    h('div', { class: 'tablewrap' }, rows.length || ownRow() ? h('table', { class: 'grid' },
+    myPosition() || h('div'),
+    h('div', { class: 'tablewrap' }, rows.length ? h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, ...['Callsign', 'Last heard', 'Software', 'Position', 'Comment'].map((c) => h('th', { scope: 'col' }, c)))),
-      h('tbody', {}, ...ownRows(), ...rows.map((s) => {
+      h('tbody', {}, ...rows.map((s) => {
         const pos = S.positions.get(s.callsign);
         return h('tr', {}, h('td', { class: 'call' }, s.callsign), h('td', {}, s.lastHeard ? `${ago(s.lastHeard)} ago` : ''),
           h('td', {}, s.software || ''), h('td', {}, pos ? fmtPos(pos.lat, pos.lon) : ''), h('td', {}, pos ? pos.comment || '' : ''));

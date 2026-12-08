@@ -272,3 +272,13 @@ aside .hint { font-size: var(--fs-xs); padding: 0 var(--s5); margin: calc(-1 * v
 .split:focus-visible { outline: none; }
 .split:focus-visible::after { width: 2px; background: var(--focus); }
 body.resizing { cursor: col-resize; user-select: none; }
+
+/* ---- Stations: this station's position ---- */
+.mypos { padding: var(--s4) var(--s5); border-bottom: 1px solid var(--line-hair); background: var(--bg-raised); }
+.mypos h2 { margin: 0 0 var(--s3); font-size: var(--fs-md); font-weight: 600; font-family: var(--font-call); }
+.mypos dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--s3) var(--s6); margin: 0; }
+.mypos-item { min-width: 0; }
+.mypos dt { color: var(--text-3); font-size: var(--fs-xs); }
+.mypos dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mypos .stale { color: var(--text-3); }
+.mypos p { margin: var(--s3) 0 0; font-size: var(--fs-sm); }

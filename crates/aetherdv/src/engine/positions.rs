@@ -24,6 +24,9 @@ pub struct GpsState {
     pub state: &'static str,
     /// Why, in words (for "nofix" and "down").
     pub why: String,
+    /// The connected device or sender ("COM9 @ 4800", "tcp from
+    /// 172.20.10.1"), while connected.
+    pub device: Option<String>,
     published_at: i64,
     /// Last automatic beacon: where and when.
     beacon: Option<(f64, f64, i64)>,
@@ -38,6 +41,7 @@ impl GpsState {
             fix: None,
             state: "starting",
             why: String::new(),
+            device: None,
             published_at: 0,
             beacon: None,
             beacon_retry_at: 0,
@@ -76,6 +80,7 @@ impl GpsState {
             "inbound": inbound,
             "state": self.state,
             "why": self.why,
+            "device": self.device,
             "beaconMin": self.cfg.beacon_min,
             "comment": self.cfg.comment,
             "fix": self.fix.as_ref().map(|(f, at)| json!({
@@ -306,6 +311,7 @@ impl Engine {
             GpsEvt::Up(src) => {
                 g.state = "nofix";
                 g.why = format!("{src}: waiting for a fix");
+                g.device = Some(src);
             }
             GpsEvt::Fix(f) => {
                 g.state = "fix";
@@ -315,6 +321,7 @@ impl Engine {
             GpsEvt::Waiting(why) => {
                 g.state = "waiting";
                 g.why = why;
+                g.device = None;
             }
             GpsEvt::NoFix(why) => {
                 g.state = "nofix";
@@ -323,6 +330,7 @@ impl Engine {
             GpsEvt::Down(why) => {
                 g.state = "down";
                 g.why = why;
+                g.device = None;
             }
         }
         let changed = before != (g.state, g.why.clone());

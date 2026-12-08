@@ -72,6 +72,14 @@ button { font: inherit; color: inherit; }
 .rail a[aria-current="page"] .ico { color: var(--text-1); }
 .rail .count { font-size: var(--fs-xs); color: var(--text-1); background: var(--bg-select); border-radius: 8px; padding: 0 6px; }
 .rail .sep { height: 1px; background: var(--line-hair); margin: var(--s3) var(--s5); }
+.rail { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+/* This station's position, at the foot of the list on every view. */
+.rail a.rail-pos { margin-top: auto; display: flex; flex-direction: column; align-items: flex-start; height: auto; gap: 2px;
+  padding: var(--s3) var(--s5); border-top: 1px solid var(--line-hair); font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums; color: var(--text-2); }
+.rail a.rail-pos[hidden] { display: none; }
+.rail-pos-head { color: var(--text-3); font-size: var(--fs-xs); }
+.rail-pos-head.live { color: var(--rx); }
 
 /* ---- main + drawer ---- */
 .main { grid-area: main; min-height: 0; overflow: hidden; container: main / inline-size; }
