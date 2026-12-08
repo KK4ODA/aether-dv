@@ -4,7 +4,7 @@
 
 use aether_geo::{Fix, Format, Report};
 
-use crate::config::GpsConfig;
+use crate::config::{GpsConfig, GpsSource};
 use crate::gps::GpsEvt;
 
 /// A GPS fix older than this is not sent.
@@ -20,7 +20,7 @@ pub struct GpsState {
     pub cfg: GpsConfig,
     /// Latest fix and when it arrived (unix ms).
     pub fix: Option<(Fix, i64)>,
-    /// "starting", "fix", "nofix" or "down".
+    /// "starting", "waiting" (for the phone), "fix", "nofix" or "down".
     pub state: &'static str,
     /// Why, in words (for "nofix" and "down").
     pub why: String,
@@ -52,8 +52,28 @@ impl GpsState {
     }
 
     pub fn json(&self) -> Value {
+        // Where the phone should send, when it sends to us.
+        let inbound = match self.cfg.mode() {
+            Ok(GpsSource::Listen(a)) => Some(("tcp", a, None)),
+            Ok(GpsSource::Udp { bind, group }) => Some(("udp", bind, group)),
+            Ok(GpsSource::WebSocket(a)) => Some(("websocket", a, None)),
+            _ => None,
+        };
+        let inbound = inbound.map(|(proto, a, group)| {
+            let here: Vec<String> = if a.ip().is_unspecified() {
+                crate::gps::local_ipv4()
+                    .iter()
+                    .map(|ip| ip.to_string())
+                    .collect()
+            } else {
+                vec![a.ip().to_string()]
+            };
+            json!({ "proto": proto, "port": a.port(), "here": here,
+                    "group": group.map(|g| g.to_string()) })
+        });
         json!({
             "source": self.cfg.source(),
+            "inbound": inbound,
             "state": self.state,
             "why": self.why,
             "beaconMin": self.cfg.beacon_min,
@@ -292,6 +312,10 @@ impl Engine {
                 g.why.clear();
                 g.fix = Some((f, now));
             }
+            GpsEvt::Waiting(why) => {
+                g.state = "waiting";
+                g.why = why;
+            }
             GpsEvt::NoFix(why) => {
                 g.state = "nofix";
                 g.why = why;
@@ -312,7 +336,7 @@ impl Engine {
                 .fix
                 .as_ref()
                 .map(|(f, _)| format!("GPS fix: {:.5}, {:.5}", f.lat, f.lon)),
-            "down" => Some(format!("GPS: {}", g.why)),
+            "down" | "waiting" => Some(format!("GPS: {}", g.why)),
             _ => Some(format!("GPS: no fix yet ({})", g.why)),
         };
         let level = if g.state == "down" { "warn" } else { "info" };

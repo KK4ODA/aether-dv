@@ -1871,6 +1871,7 @@ function gpsWords() {
   if (!g) return null;
   if (g.state === 'fix' && gpsFresh()) return `GPS ${fmtPos(g.fix.lat, g.fix.lon)}`;
   if (g.state === 'down') return `GPS: ${g.why}`;
+  if (g.state === 'waiting') return 'GPS: waiting for the phone';
   return `GPS: no fix${g.why ? ` (${g.why})` : ''}`;
 }
 
@@ -1911,7 +1912,26 @@ function positionControls() {
     ports.length > 1 ? via : null, btn);
 }
 
-// This station's own row: the live fix, or [position].
+// What to set in GPS2IP when the phone sends to this computer
+// ([gps] listen, udp or websocket); '' otherwise.
+function gpsSendTo() {
+  const i = S.gps && S.gps.inbound;
+  if (!i) return '';
+  if (i.group) return `In GPS2IP choose UDP Push - Multicast, group ${i.group}, port ${i.port}.`;
+  const hosts = i.here.length ? i.here : ["this computer's address"];
+  if (i.proto === 'websocket') {
+    return `In GPS2IP choose WebSocket, server ${hosts.map((a) => `ws://${a}:${i.port}/`).join(' or ')}.`;
+  }
+  return `In GPS2IP choose ${i.proto === 'tcp' ? 'TCP Client' : 'UDP Client'}, address ${hosts.join(' or ')}, port ${i.port}.`;
+}
+
+// This station's own rows: the live fix, or [position], and while there
+// is no fix, what to set on the phone.
+function ownRows() {
+  const hint = !gpsFresh() && gpsSendTo();
+  return [ownRow(), hint ? h('tr', {}, h('td', { colspan: 5, class: 'muted' }, hint)) : null];
+}
+
 function ownRow() {
   const live = gpsFresh();
   const p = live ? S.gps.fix : S.ownPosition;
@@ -1928,7 +1948,7 @@ function renderStations(main) {
     h('div', { class: 'pane-head' }, h('h1', {}, 'Stations'), positionControls()),
     h('div', { class: 'tablewrap' }, rows.length || ownRow() ? h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, ...['Callsign', 'Last heard', 'Software', 'Position', 'Comment'].map((c) => h('th', { scope: 'col' }, c)))),
-      h('tbody', {}, ownRow(), ...rows.map((s) => {
+      h('tbody', {}, ...ownRows(), ...rows.map((s) => {
         const pos = S.positions.get(s.callsign);
         return h('tr', {}, h('td', { class: 'call' }, s.callsign), h('td', {}, s.lastHeard ? `${ago(s.lastHeard)} ago` : ''),
           h('td', {}, s.software || ''), h('td', {}, pos ? fmtPos(pos.lat, pos.lon) : ''), h('td', {}, pos ? pos.comment || '' : ''));

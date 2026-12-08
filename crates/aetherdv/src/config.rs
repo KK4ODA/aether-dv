@@ -17,9 +17,14 @@
 //! symbol = "/-"
 //!
 //! [gps]                            # optional; a live position instead of [position]
-//! serial = "COM9"                  # a USB or serial GPS (NMEA), or:
-//! # tcp = "192.168.1.20:11123"     # NMEA over TCP from a phone app (GPS2IP)
-//! baud = 4800                      # serial only; 4800 (default) or 9600
+//! serial = "COM9"                  # a USB or serial GPS (NMEA); baud = 4800 (default) or 9600
+//! # Or one of these, from a phone app such as GPS2IP (see docs/gps.md):
+//! # tcp = "172.20.10.1:11123"      # connect to the phone (GPS2IP Socket; this is the
+//! #                                #   iPhone's address on its Personal Hotspot)
+//! # listen = 11123                 # the phone connects here (GPS2IP TCP Client)
+//! # udp = 11123                    # the phone sends here (GPS2IP UDP Client, TAIP UDP Server)
+//! # group = "239.255.1.1"          #   with udp: join this group (GPS2IP UDP Push - Multicast)
+//! # websocket = 11124              # the phone connects to ws://this-computer:11124/
 //! # beacon_min = 10                # send our position every N minutes, after moving 200 m
 //! # port = "TM-D750"               # where beacons go (default: the only port)
 //! symbol = "/>"                    # APRS symbol for the live position (default car)
@@ -51,6 +56,7 @@
 //! scope = "repeater"                # repeater (default) | reflector
 //! ```
 
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -236,15 +242,25 @@ pub struct PositionConfig {
     pub symbol: String,
 }
 
-/// Where this station's live position comes from: a serial NMEA receiver
-/// or an NMEA stream over TCP. Exactly one of `serial` and `tcp`.
+/// Where this station's live position comes from: a serial NMEA receiver,
+/// or a phone app such as GPS2IP over the network. Exactly one of
+/// `serial`, `tcp`, `listen`, `udp` and `websocket`.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GpsConfig {
     pub serial: Option<String>,
     #[serde(default = "default_gps_baud")]
     pub baud: u32,
+    /// `host:port` to connect to (the phone listens).
     pub tcp: Option<String>,
+    /// Port, or `address:port`, where the phone connects over TCP.
+    pub listen: Option<Listen>,
+    /// Port, or `address:port`, where the phone sends UDP datagrams.
+    pub udp: Option<Listen>,
+    /// With `udp`: an IPv4 multicast group to join.
+    pub group: Option<String>,
+    /// Port, or `address:port`, where the phone connects by WebSocket.
+    pub websocket: Option<Listen>,
     /// Send our position automatically every this many minutes, when it
     /// has moved at least `BEACON_MOVE_M` since the last one sent.
     pub beacon_min: Option<u64>,
@@ -255,13 +271,117 @@ pub struct GpsConfig {
     pub comment: Option<String>,
 }
 
+/// A port number (`11123`), or a string: `"11123"` or `"address:port"`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Listen {
+    Port(u16),
+    Text(String),
+}
+
+impl Listen {
+    /// The address to bind; a bare port listens on every IPv4 address.
+    pub fn addr(&self) -> Option<SocketAddr> {
+        let a = match self {
+            Listen::Port(p) => SocketAddr::from(([0, 0, 0, 0], *p)),
+            Listen::Text(t) => match t.trim().parse::<u16>() {
+                Ok(p) => SocketAddr::from(([0, 0, 0, 0], p)),
+                Err(_) => t.trim().parse().ok()?,
+            },
+        };
+        (a.port() > 0).then_some(a)
+    }
+}
+
+/// `[gps]` resolved: where to read from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GpsSource {
+    Serial {
+        path: String,
+        baud: u32,
+    },
+    /// Connect to `host:port`.
+    Connect(String),
+    /// Accept TCP connections.
+    Listen(SocketAddr),
+    /// Receive datagrams; join `group` if set.
+    Udp {
+        bind: SocketAddr,
+        group: Option<Ipv4Addr>,
+    },
+    /// Accept WebSocket connections.
+    WebSocket(SocketAddr),
+}
+
 impl GpsConfig {
+    /// Where to read from, or why the section is wrong.
+    pub fn mode(&self) -> Result<GpsSource, String> {
+        let set = [
+            self.serial.is_some(),
+            self.tcp.is_some(),
+            self.listen.is_some(),
+            self.udp.is_some(),
+            self.websocket.is_some(),
+        ];
+        if set.iter().filter(|x| **x).count() != 1 {
+            return Err("set exactly one of serial, tcp, listen, udp and websocket".into());
+        }
+        if self.group.is_some() && self.udp.is_none() {
+            return Err("group goes with udp".into());
+        }
+        let port = |l: &Listen, key: &str| {
+            l.addr()
+                .ok_or_else(|| format!("{key} must be a port, e.g. 11123, or \"address:port\""))
+        };
+        if let Some(path) = &self.serial {
+            return Ok(GpsSource::Serial {
+                path: path.clone(),
+                baud: self.baud,
+            });
+        }
+        if let Some(t) = &self.tcp {
+            let ok = t
+                .rsplit_once(':')
+                .is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok_and(|p| p > 0));
+            if !ok {
+                return Err("tcp must be host:port, e.g. \"172.20.10.1:11123\"".into());
+            }
+            return Ok(GpsSource::Connect(t.clone()));
+        }
+        if let Some(l) = &self.listen {
+            return Ok(GpsSource::Listen(port(l, "listen")?));
+        }
+        if let Some(w) = &self.websocket {
+            return Ok(GpsSource::WebSocket(port(w, "websocket")?));
+        }
+        let bind = port(self.udp.as_ref().expect("one is set"), "udp")?;
+        let group = match &self.group {
+            None => None,
+            Some(g) => match g.trim().parse::<Ipv4Addr>() {
+                Ok(ip) if ip.is_multicast() => Some(ip),
+                _ => {
+                    return Err(format!(
+                    "group '{g}' is not an IPv4 multicast address (224.0.0.0 to 239.255.255.255)"
+                ))
+                }
+            },
+        };
+        Ok(GpsSource::Udp { bind, group })
+    }
+
     /// The source in words, for logs and the app.
     pub fn source(&self) -> String {
-        match (&self.serial, &self.tcp) {
-            (Some(s), _) => format!("{s} @ {}", self.baud),
-            (None, Some(t)) => format!("tcp {t}"),
-            (None, None) => "none".into(),
+        match self.mode() {
+            Ok(GpsSource::Serial { path, baud }) => format!("{path} @ {baud}"),
+            Ok(GpsSource::Connect(t)) => format!("tcp {t}"),
+            Ok(GpsSource::Listen(a)) => format!("tcp port {}", a.port()),
+            Ok(GpsSource::Udp { bind, group: None }) => format!("udp port {}", bind.port()),
+            Ok(GpsSource::Udp {
+                bind,
+                group: Some(g),
+            }) => format!("udp port {}, group {g}", bind.port()),
+            Ok(GpsSource::WebSocket(a)) => format!("websocket port {}", a.port()),
+            Err(_) => "none".into(),
         }
     }
 }
@@ -428,17 +548,8 @@ impl Config {
         }
         if let Some(g) = &c.gps {
             let bad = |m: &str| Err(ConfigError::Invalid(format!("gps: {m}")));
-            match (&g.serial, &g.tcp) {
-                (Some(_), Some(_)) | (None, None) => return bad("set either serial or tcp"),
-                (None, Some(t)) => {
-                    let ok = t.rsplit_once(':').is_some_and(|(h, p)| {
-                        !h.is_empty() && p.parse::<u16>().is_ok_and(|p| p > 0)
-                    });
-                    if !ok {
-                        return bad("tcp must be host:port, e.g. \"192.168.1.20:11123\"");
-                    }
-                }
-                (Some(_), None) => {}
+            if let Err(m) = g.mode() {
+                return bad(&m);
             }
             if g.symbol.chars().count() != 2 {
                 return bad("symbol must be 2 characters (table + code)");
@@ -597,9 +708,30 @@ mod tests {
             .gps
             .unwrap();
         assert_eq!(g.beacon_min, Some(10));
+        let src = |gps: &str| cfg(gps).unwrap().gps.unwrap().source();
+        assert_eq!(src("listen = 11123"), "tcp port 11123");
+        assert_eq!(src("udp = \"11123\""), "udp port 11123");
+        assert_eq!(
+            src("udp = \"0.0.0.0:11123\"\ngroup = \"239.255.1.1\""),
+            "udp port 11123, group 239.255.1.1"
+        );
+        assert_eq!(src("websocket = 11124"), "websocket port 11124");
+        assert_eq!(
+            cfg("listen = \"172.20.10.2:5000\"")
+                .unwrap()
+                .gps
+                .unwrap()
+                .mode(),
+            Ok(GpsSource::Listen("172.20.10.2:5000".parse().unwrap()))
+        );
         for bad in [
             "",
             "serial = \"COM9\"\ntcp = \"h:1\"",
+            "listen = 11123\nudp = 11123",
+            "listen = 0",
+            "listen = \"phone\"",
+            "udp = 11123\ngroup = \"10.0.0.1\"",
+            "listen = 11123\ngroup = \"239.255.1.1\"",
             "tcp = \"192.168.1.20\"",
             "tcp = \"h:0\"",
             "serial = \"COM9\"\nbeacon_min = 0",

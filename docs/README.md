@@ -19,6 +19,7 @@ Date: 2026-10-29 · Status: **research deliverable, no production code** · Lice
 | [13-resilient-servers-and-relays.md](13-resilient-servers-and-relays.md) | Resilient servers and store-and-forward relays (design note): ratflector cluster across sites, client failover, presence; message relays that move traffic to RF when a site loses internet, with receipts and RF protection |
 | [bench-tests.md](bench-tests.md) | Step-by-step bench tests for the IC-9700 and ID-52 PLUS (setup, five recorded tests, troubleshooting) |
 | [bench-tests-tmd750.md](bench-tests-tmd750.md) | Bench tests for the Kenwood TM-D750 with the IC-9700: what it receives and sends, slow data and Fast Data |
+| [gps.md](gps.md) | Live position from a USB GPS or a phone (GPS2IP): every connection method, the iPhone hotspot, Bluetooth, Windows Firewall |
 | [bench-results.md](bench-results.md) | Results of the bench tests: key-up, air time, flow control, voice sensing (IC-9700, ID-52 PLUS) |
 | [adr/](adr/) | ADR-0001 … 0011 (0001, 0002, 0005, 0006, 0008, 0009 Accepted; 0010, 0011 Proposed) |
 | [decisions.md](decisions.md) | Owner decision log |

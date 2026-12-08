@@ -575,6 +575,80 @@ impl Lines {
     }
 }
 
+/// A TAIP position and velocity report (`>RPV...<`, Trimble ASCII
+/// Interface Protocol), as GPS2IP sends in its "TAIP UDP Server" mode.
+/// Other text, and other TAIP messages, give `None`.
+///
+/// After `>RPV`: GPS seconds of the day (5), latitude `+DDddddd` (8),
+/// longitude `+DDDddddd` (9), speed in mph (3), heading (3), fix source
+/// (1; 9 = none) and age (1; 0 = none). An optional `;*hh` checksum is
+/// the XOR of everything from `>` through `*`.
+pub fn parse_taip(msg: &str) -> Option<Result<Fix, GeoError>> {
+    let at = msg.find(">RPV")?;
+    let m = &msg[at..];
+    let body = &m[..m.find('<').unwrap_or(m.len())];
+    Some(taip_fields(body))
+}
+
+fn taip_fields(body: &str) -> Result<Fix, GeoError> {
+    if !body.is_ascii() {
+        return Err(GeoError::Malformed("TAIP: not ASCII"));
+    }
+    if let Some(star) = body.rfind(";*") {
+        let sent = body[star + 2..].trim().to_ascii_uppercase();
+        let computed = format!("{:02X}", xor_checksum(&body[..star + 2]));
+        if sent != computed {
+            return Err(GeoError::Checksum { sent, computed });
+        }
+    }
+    let d = body[4..].split(';').next().unwrap_or("");
+    if d.len() < 30 {
+        return Err(GeoError::Malformed("TAIP PV too short"));
+    }
+    let int = |r: std::ops::Range<usize>| {
+        d[r].parse::<i64>()
+            .map_err(|_| GeoError::Malformed("TAIP PV field"))
+    };
+    if &d[28..29] == "9" || &d[29..30] == "0" {
+        return Err(GeoError::NoFix("TAIP: no fix"));
+    }
+    let fix = Fix {
+        lat: int(5..13)? as f64 / 1e5,
+        lon: int(13..22)? as f64 / 1e5,
+        alt_m: None,
+        course_deg: Some(int(25..28)? as f64),
+        speed_kmh: Some(int(22..25)? as f64 * 1.609_344),
+        utc_secs: u32::try_from(int(0..5)?).ok(),
+    };
+    if !(-90.0..=90.0).contains(&fix.lat) || !(-180.0..=180.0).contains(&fix.lon) {
+        return Err(GeoError::NoFix("coordinates out of range"));
+    }
+    Ok(fix)
+}
+
+/// NMEA sentences (`$...*hh`) found anywhere in `text`, for sources that
+/// wrap them (in JSON, say) or put several on one line.
+pub fn nmea_in(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('$') {
+        rest = &rest[i..];
+        let Some(star) = rest.find('*') else { break };
+        let end = star + 3;
+        match rest.get(..end) {
+            Some(s)
+                if !s[1..].contains('$')
+                    && s[star + 1..].bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                out.push(s);
+                rest = &rest[end..];
+            }
+            _ => rest = &rest[1..],
+        }
+    }
+    out
+}
+
 /// Extracts position sentences from a radio's raw output outside frames
 /// (GPS-TX), as `transport.py` `_match_gps` does. Bounded buffer.
 #[derive(Debug, Default)]
@@ -856,6 +930,41 @@ mod tests {
             }
             assert!(sc.buf.len() <= Scanner::MAX);
         }
+    }
+
+    #[test]
+    fn taip_position_reports() {
+        // The example in Trimble's TAIP manual.
+        let f = parse_taip(">RPV15714+3739438-1220384601512612;ID=1234;*7F<")
+            .unwrap()
+            .unwrap();
+        assert!((f.lat - 37.39438).abs() < 1e-9 && (f.lon + 122.03846).abs() < 1e-9);
+        assert_eq!((f.course_deg, f.utc_secs), (Some(126.0), Some(15714)));
+        assert!((f.speed_kmh.unwrap() - 15.0 * 1.609_344).abs() < 1e-9);
+        // No checksum is fine; a wrong one, no fix, or damage is not.
+        assert!(parse_taip(">RPV15714+3739438-1220384601512612<")
+            .unwrap()
+            .is_ok());
+        assert!(matches!(
+            parse_taip(">RPV15714+3739438-1220384601512612;ID=1234;*7E<"),
+            Some(Err(GeoError::Checksum { .. }))
+        ));
+        assert!(matches!(
+            parse_taip(">RPV15714+3739438-1220384601512690<"),
+            Some(Err(GeoError::NoFix(_)))
+        ));
+        assert!(parse_taip(">RPV1571<").unwrap().is_err());
+        assert!(parse_taip(">RPV15714+3739438-12203846015126é2<")
+            .unwrap()
+            .is_err());
+        assert!(parse_taip(">RLN...<").is_none() && parse_taip("$GPGGA").is_none());
+    }
+
+    #[test]
+    fn nmea_found_inside_other_text() {
+        let t = r#"{"nmea":"$GPGGA,1,2*4A","x":"$bad*zz $GPRMC,3*1F"}"#;
+        assert_eq!(nmea_in(t), vec!["$GPGGA,1,2*4A", "$GPRMC,3*1F"]);
+        assert!(nmea_in("no dollars * here $ and $X*").is_empty());
     }
 
     #[test]

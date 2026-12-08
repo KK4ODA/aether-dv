@@ -313,7 +313,7 @@
               "Menu 614 Data TX End Timing: not Off. On the TH-D75, Off stops data transmission without any message.",
               "To transmit, Data mode must be on: press [KEY] to show the digital soft keys, then [F], then [FROM] (DATA icon). Without it the radio takes the data and never keys. Data mode sends Fast Data, which an IC-9700 decoded with its own Fast Data off. In the port configuration set mode = \"fast\" and piece_bytes = 180 (tested on air).",
               "Set DV mode with your call sign in Menu 610, and GPS Info. in Frame (Menu 630) off.",
-              "Its built-in GPS doesn't reach the computer in DV/DR mode (manual p. 61). For a live position, connect a USB GPS or use a phone app such as GPS2IP with [gps] in the configuration."
+              "Its built-in GPS doesn't reach the computer in DV/DR mode (manual p. 61). For a live position, connect a USB GPS or use a phone app such as GPS2IP with [gps] in the configuration. On the iPhone's hotspot, set GPS2IP to Socket and put tcp = \"172.20.10.1:11123\" under [gps]."
             ]},
             { "title": "What the tests showed", "items": [
               "Chat and receipts work both ways through WX4GPB C and W4DOC C (2026-12-04 to 12-08). A file from the TM-D750 arrived complete through W4DOC C.",

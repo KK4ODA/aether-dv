@@ -29,7 +29,8 @@ api_listen = "127.0.0.1:7375"
 # hotspot). The radio's own GPS can't be read in DV/DR mode (manual p. 61).
 # [gps]
 # serial = "COM9"          # the GPS's COM port; baud = 4800 (default) or 9600
-# tcp = "192.168.1.20:11123"   # or: the address and port the app shows
+# tcp = "172.20.10.1:11123"    # or: GPS2IP in Socket mode, laptop on the iPhone's hotspot
+# (GPS2IP's other modes, the hotspot steps and the firewall: docs/gps.md)
 # beacon_min = 10          # optional: send every 10 min, after moving 200 m
 # (comment and symbol work as in [position]; the symbol defaults to "/>", car)
 
