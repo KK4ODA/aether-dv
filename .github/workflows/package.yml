@@ -107,20 +107,48 @@ jobs:
           python3 app/tools/make_latest_json.py assets "$version" \
             "https://github.com/$RELEASES_REPO/releases/download/$tag" "$notes" latest.json
           cat latest.json
+      # On a re-run the release already exists: upload the assets again
+      # (--clobber) instead of creating it, so the release holds the files
+      # this run's latest.json signs, even if the first upload stopped halfway.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           tag="$GITHUB_REF_NAME"; version="${tag#v}"
-          pre=(); [[ "$version" == 0.* || "$version" == *-* ]] && pre=(--prerelease)
-          gh release create "$tag" assets/* latest.json --repo "$RELEASES_REPO" \
-            --title "Aether DV $version" --notes-file "docs/releases/$tag.md" "${pre[@]}"
+          if gh release view "$tag" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
+            echo "Release $tag exists: uploading the assets again"
+            gh release upload "$tag" assets/* latest.json --repo "$RELEASES_REPO" --clobber
+          else
+            pre=(); [[ "$version" == 0.* || "$version" == *-* ]] && pre=(--prerelease)
+            gh release create "$tag" assets/* latest.json --repo "$RELEASES_REPO" \
+              --title "Aether DV $version" --notes-file "docs/releases/$tag.md" "${pre[@]}"
+          fi
+      # Each attempt reads the current sha of latest.json on main, then PUTs.
+      # The sha comes from the root tree listing, which does not 404 when the
+      # file is missing: a failed read is a failure, never "no file yet".
+      # If a PUT landed but its reply was lost, the next read finds our own
+      # content (same git blob sha) and the step stops there.
       - name: Point the update feed at this release
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
-          sha=$(gh api "repos/$RELEASES_REPO/contents/latest.json" --jq .sha 2>/dev/null || true)
-          args=(-X PUT "repos/$RELEASES_REPO/contents/latest.json"
-                -f message="Update feed: $GITHUB_REF_NAME" -f content="$(base64 -w0 latest.json)")
-          [ -n "$sha" ] && args+=(-f sha="$sha")
-          gh api "${args[@]}" --jq .commit.html_url
+          want=$(git hash-object latest.json)
+          content=$(base64 -w0 latest.json)
+          for attempt in 1 2 3 4 5; do
+            if have=$(gh api "repos/$RELEASES_REPO/git/trees/main" \
+                        --jq '.tree[] | select(.path == "latest.json") | .sha'); then
+              if [ "$have" = "$want" ]; then
+                echo "main already has this latest.json ($want)"; exit 0
+              fi
+              args=(-X PUT "repos/$RELEASES_REPO/contents/latest.json" -f branch=main
+                    -f message="Update feed: $GITHUB_REF_NAME" -f content="$content")
+              [ -n "$have" ] && args+=(-f sha="$have")
+              gh api "${args[@]}" --jq .commit.html_url && exit 0
+              echo "::warning::attempt $attempt: PUT of latest.json failed"
+            else
+              echo "::warning::attempt $attempt: could not read the sha of latest.json"
+            fi
+            if [ "$attempt" -lt 5 ]; then sleep $((attempt * 5)); fi
+          done
+          echo "::error::latest.json not updated after 5 attempts; push it to $RELEASES_REPO main by hand"
+          exit 1
