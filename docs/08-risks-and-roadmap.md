@@ -99,7 +99,8 @@ C1 and C3–C4 need a D-RATS station and the owner's radios, and C6 needs the ha
 
 **Status 2026-12-08:**
 - E3, partly: messaging, ICS-213, transfers, connections, diagnostics, a position view and the map with offline maps (0.3.20) are built. The screen-reader pass is not done.
-- E4: see the E4 and soak results below.
+- E4, partly: after a crash the engine now fails unfinished transfers, resends queued chat lines under an hour old and resends messages left queued or sending (`docs/soak-tests.md`). The restart test in `crates/aetherdv/tests/recovery.rs` covers each case. A 10-minute soak with 14 SIGKILLs (engines and server) and 12 link faults passed: 120 accepted items, none lost or stuck, no message received twice, and `PRAGMA integrity_check` clean on both stores. Power cuts and `fsync` failures are not injected; that needs a fault-injecting file system.
+- Exit soak: the 72-hour run has not been done. The runner is ready (`aetherdv-soak --hours 72`); a 6-hour run is under way in a cloud container that may be reclaimed before it ends.
 - E1 and E2 are not started; they wait on D4 data.
 
 ### Phase F — Ratflector server and release
