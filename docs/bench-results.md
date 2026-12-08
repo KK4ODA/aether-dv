@@ -8,7 +8,7 @@ Setup: IC-9700 on a mini PC (CI-V on USB A through a VSPE splitter, nothing else
 
 | Test | Question | Result |
 |---|---|---|
-| 1 (HW-R3) | Does a radio send data while receiving voice? | **ID-52 PLUS waits.** It held a 50-byte chat 16.6 s, until the IC-9700's voice ended, then sent it. Reverse direction not yet run. |
+| 1 (HW-R3) | Does a radio send data while receiving voice? | **ID-52 PLUS waits.** It held a 50-byte chat 16.6 s, until the IC-9700's voice ended, then sent it. **Reverse direction: the IC-9700 waits too** (run by the operator; reported 2026-12-08 without a capture or timings). |
 | 2 (HW-R4) | How fast does the IC-9700 report voice over CI-V? | **Within 0.2–0.4 s** of key-up and release, operator click delay included; 0.25 s of it is the status poll interval. A chat sent during voice was held and went out 1.2 s after the voice ended (simplex holdoff). |
 | 5 (HW-R10) | Key-up and air time | See below. |
 
