@@ -212,3 +212,14 @@ The receipts waited for overs that never came. The D750's line was rebuilt from 
 **Open:** why the TM-D750's later overs are lost through W4DOC C while the IC-9700's arrive. The D750 has no CI-V, so its key-up and air times are not recorded. The D750 is in a truck with a tribander, so its path to the repeater is weaker than the IC-9700's roof antenna, but all 9 of its first overs arrived. The likely cause is the repeater's reply to each over: Aether DV wrote the next over 0.4 s after the last one's estimated end, and one reply from W4DOC C began about 2.6 s after an over. The IC-9700 holds data written while it receives (bench Test 1, reverse); the D750 may drop it.
 
 **Changed in 0.3.17:** through a repeater or reflector the gap between overs is 3.5 s (`piece_gap_ms` under `[port.route]`; direct ports keep 0.4 s).
+
+## 2026-12-08: 0.3.17 through W4DOC C, and an engine crash
+
+The 3.5 s gap between overs worked for the IC-9700: all 8 of its multi-over sends reached the TM-D750 whole, and receipts went out 2.3 to 6.0 s after a line (about 5.5 s from the D750). From the D750, all 1588 B of the 8-over file arrived, but the D750 sometimes held an over and sent it with the next write: overs 2+3 and 4+5 of the file arrived as one transmission each, the 44 B last over of a 263 B line came 11 s late with the next message, and the 113 B fourth over of a 739 B line was lost. The cause is unproven (the D750 has no CI-V); it may hold data that arrives while it receives the repeater's reply.
+
+A second test with `piece_gap_ms = 6000` on the D750 ended when both engines stopped. The D750's console log shows a panic in the position scanner at `aether-geo/src/lib.rs:556`: a damaged byte after a `$G…*hh` sentence became U+FFFD and the scanner sliced inside it. The IC-9700's log was overwritten on restart; it probably failed the same way.
+
+**Fixed in 0.3.18:** the scanner checks every slice, the app shows why its engine stopped, and the previous console log is kept.
+
+**Next:** repeat the D750 multi-over test with `piece_gap_ms = 6000` on the D750 only. If overs are still held, set `piece_bytes = 400` instead.
+
