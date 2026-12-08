@@ -4,7 +4,7 @@ An open-source D-STAR data communications application for amateur radio. It work
 
 Aether DV exists because of D-RATS and the people who built and maintain it; see [Acknowledgements](#acknowledgements).
 
-> **Status: early releases (0.3.x, currently 0.3.7).** Bench-tested on an IC-9700 and an ID-52 PLUS on simplex. Not yet tested through repeaters or against running D-RATS stations. Results so far: [docs/bench-results.md](docs/bench-results.md).
+> **Status: early releases (0.3.x).** Tested on the bench and on the air through two D-STAR repeaters (WX4GPB C and W4DOC C) with an IC-9700, an ID-52 PLUS and a TM-D750, on DV slow data and Fast Data. Not yet tested against running D-RATS stations. Results so far: [docs/bench-results.md](docs/bench-results.md).
 
 ![Chat on the IC-9700: a conversation tab for KK4ODA-1, two files waiting to send with their progress, and the station heard in the side panel](docs/screens/chat.png)
 
@@ -12,7 +12,7 @@ Aether DV exists because of D-RATS and the people who built and maintain it; see
 
 Installers for Windows, macOS (Apple silicon) and Linux (.deb, .rpm, AppImage) are on the [releases page](https://github.com/KK4ODA/aether-dv-releases/releases). The app checks for updates when it starts and offers to install them.
 
-To connect a radio, see [Part A of the bench test guide](docs/bench-tests.md#part-a--preparation-once) and the example configurations for the [IC-9700](examples/ic9700.toml), [ID-52 PLUS](examples/id52plus.toml) and [TM-D750](examples/tmd750.toml) (not yet tested; see [its bench tests](docs/bench-tests-tmd750.md)). The app's **Radio Setup** view has step-by-step settings for each supported radio.
+To connect a radio, see [Part A of the bench test guide](docs/bench-tests.md#part-a--preparation-once) and the example configurations for the [IC-9700](examples/ic9700.toml), [ID-52 PLUS](examples/id52plus.toml) and [TM-D750](examples/tmd750.toml) (see also [its bench tests](docs/bench-tests-tmd750.md)). The app's **Radio Setup** view has step-by-step settings for each supported radio.
 
 ## What it does
 
@@ -20,6 +20,7 @@ To connect a radio, see [Part A of the bench test guide](docs/bench-tests.md#par
 - One tab per radio port, an All traffic tab, and a tab for each station you talk to directly.
 - Send to **Everyone (CQCQCQ)** or to one station. Your own call sign is shown in red italics so your lines stand out.
 - Queued lines can be cancelled before they go out. **Clear** hides a tab's history without deleting it.
+- **Delivery receipts** between Aether DV stations: a line to one station shows **Waiting for receipt**, then **Delivered** with the time. Without a receipt it is sent again (the port's **Chat delivery check**: off, or up to 3 sends) and then shows **No receipt** with a **Send again** button. Lines to everyone show **Transmitted** once they are on the air.
 - Right-click a station in **Heard** to ping it, ask its version, send it a file or open a conversation, or to **Ping all stations**.
 - Keyboard: Enter sends, Ctrl+1 to Ctrl+9 switch tabs, Ctrl+L clears.
 
@@ -31,11 +32,15 @@ To connect a radio, see [Part A of the bench test guide](docs/bench-tests.md#par
 - ICS-213 general messages, compatible with D-RATS forms, with inbox, outbox, sent and drafts, and a delivery timeline for each message.
 
 **Radio and channel**
-- **DV slow data** tuned on real radios: Aether DV honours the radio's XON/XOFF flow control and writes no more than one transmission's worth of data at a time. The size is adjustable per port: 180 bytes (default) or 220.
+- **DV slow data** tuned on real radios: Aether DV honours the radio's XON/XOFF flow control and writes no more than one transmission's worth of data at a time. The size is set per port in the port panel or with `piece_bytes` in the configuration (180 bytes by default on slow data).
+- **Error-corrected frames** on radio ports ([ADR-0010](docs/adr/0010-error-correcting-link.md)): each frame goes out as small packets with error correction and as many spare packets, so a chat line survives a few bad bits or a lost transmission. They take more air time, and only Aether DV reads them: **D-RATS compatible mode** in the port panel (or `link = "drats"`) sends plain D-RATS frames instead.
 - **CI-V** (Icom): Aether DV reads the radio's UR, R1, R2 and duplex settings and detects voice on the channel, so data waits for voice users.
 - **Repeater-aware.** A port can be set up for direct (simplex), a repeater only, or a repeater's linked reflector. Aether DV checks that the radio's call signs match before it sends, and checks again before transmitting after a quiet spell. It holds sending if they don't match and blocks UR routing commands to the gateway. The panel behind each port plate in the top bar explains what's wrong and how to fix it.
+- **Saved repeaters.** The port panel's **Repeater** section keeps a list of repeaters: **Use** switches the port to one (you tune the radio), **Add a repeater** and **Remove** edit the list. The command line has the same as `aetherdv-cli repeaters`.
+- **Repeater timing.** Through a repeater, Aether DV leaves a gap between its overs for the repeater's reply, waits for the other station's remaining overs before answering, and gives file transfers 60 s to answer. The defaults come from on-air tests; the gaps and hold-offs can be changed under `[port.route]`.
 - **Pause sending**, indefinitely or for 30 minutes, and air-time limits on repeaters.
-- Ratflector ports (Internet), position reports (NMEA and D-PRS), and DV Fast Data mode (not yet bench-tested).
+- **DV Fast Data**, tested on the air between the IC-9700 (Fast Data on) and the TM-D750 (Data mode).
+- Ratflector ports (Internet) and position reports (NMEA and D-PRS).
 
 **Diagnostics**
 - **Radio test** records everything on every port (data, CI-V and timing) with your markers, and produces a summary to share.
@@ -54,10 +59,19 @@ The screenshots show the desktop app connected to two Aether DV engines over a s
 
 ## Tested so far
 
-On the bench, IC-9700 to ID-52 PLUS on 2 m simplex ([bench results](docs/bench-results.md)):
+Details for each test are in the [bench results](docs/bench-results.md).
+
+On the air through WX4GPB C and W4DOC C (2026-12), IC-9700 at home, ID-52 PLUS or TM-D750 portable:
+- **Chat with receipts**, both ways, on slow data and Fast Data.
+- **A file transfer** from the TM-D750 to the IC-9700 on Fast Data through W4DOC C.
+- **Route check:** with the radio set to the linked reflector instead of the repeater, Aether DV held a chat until the route was put back.
+- **Key-up:** since 0.3.15 the IC-9700 keys 0.04 to 0.30 s after Aether DV hands it data. Before, Windows held the writes for seconds to minutes.
+- **Weak paths:** an ID-52 PLUS at 5 W a mile from the repeater delivered frames with bit errors, which error-corrected frames were added for.
+
+On the bench, IC-9700 to ID-52 PLUS on 2 m simplex:
 - **Chat and ping**, both ways.
-- **Files:** 5 kB arrived intact, confirmed by SHA-256, at about 20 bytes per second on DV slow data. The limit is the IC-9700's own pause of 1–18 s between transmissions.
-- **Voice:** the ID-52 PLUS holds data by itself while it receives voice. On the IC-9700, Aether DV sees voice over CI-V within 0.2–0.4 s and holds data until it ends.
+- **Files:** 5 kB arrived intact, confirmed by SHA-256, at about 20 bytes per second on DV slow data, with pauses of 1–18 s before transmissions (probably the Windows write delay fixed in 0.3.15).
+- **Voice:** the ID-52 PLUS and the IC-9700 both hold data by themselves while they receive voice. On the IC-9700, Aether DV also sees voice over CI-V within 0.2–0.4 s and holds data until it ends.
 - **CI-V:** the IC-9700's UR, R1, R2 and duplex are read correctly in VFO, memory and DR mode.
 
 ## Goals, in priority order
@@ -83,7 +97,8 @@ On the bench, IC-9700 to ID-52 PLUS on 2 m simplex ([bench results](docs/bench-r
 | [docs/phase-c/README.md](docs/phase-c/README.md) | Phase C status, and how to run the engine and app from source |
 | [docs/bench-tests.md](docs/bench-tests.md) | Setting up two radios, and the bench tests step by step |
 | [docs/bench-tests-tmd750.md](docs/bench-tests-tmd750.md) | Bench tests for the Kenwood TM-D750 |
-| [docs/bench-results.md](docs/bench-results.md) | What the bench tests found, release by release |
+| [docs/bench-results.md](docs/bench-results.md) | What the bench and on-air tests found, release by release |
+| [docs/10-repeater-operation.md](docs/10-repeater-operation.md) | Operating through repeaters and reflectors: routes, checks and timing |
 | [docs/releases/](docs/releases/) | Release notes |
 
 ## Validation levels
@@ -113,7 +128,7 @@ app/                  desktop app (Tauri 2 shell + UI on the engine API)
 spec/                 machine-checked specs: storage schema, API (OpenRPC), ARQ model
 design/               mockups and design tooling
 docs/                 investigation, architecture, ADRs, plans, phase reports
-examples/             engine configurations for the IC-9700 and ID-52 PLUS
+examples/             engine configurations for the IC-9700, ID-52 PLUS and TM-D750
 ```
 
 
