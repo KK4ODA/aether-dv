@@ -128,6 +128,10 @@ pub struct RouteConfig {
     pub max_over_ms: Option<u64>,
     pub duty_percent: Option<u32>,
     pub duty_window_s: Option<u64>,
+    /// Pause between the overs of one transmission, after the last over's
+    /// estimated air time (default 400 ms direct, 3500 ms through a
+    /// repeater or reflector).
+    pub piece_gap_ms: Option<u64>,
 }
 
 fn default_via() -> String {
@@ -194,6 +198,7 @@ impl RouteConfig {
             ("jitter_ms", self.jitter_ms),
             ("voice_gap_ms", self.voice_gap_ms),
             ("min_gap_ms", self.min_gap_ms),
+            ("piece_gap_ms", self.piece_gap_ms),
         ] {
             if v.is_some_and(|v| v > 120_000) {
                 return bad(format!("{k} must be at most 120000"));

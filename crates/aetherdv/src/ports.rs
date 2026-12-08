@@ -300,9 +300,12 @@ pub enum PortEvt {
     /// The OS finished writing a burst `blocked_ms` after it was handed
     /// over. The IC-9700 takes data only when it is ready to transmit
     /// (0-6.5 s on the bench), so transfer timers move by that much.
+    /// `last_air_ms`: estimated air time of the last over written, which
+    /// is still to go out.
     Written {
         port: String,
         blocked_ms: u64,
+        last_air_ms: u64,
     },
 }
 
@@ -616,6 +619,7 @@ pub struct Tuning {
     pub max_over_ms: Option<u64>,
     pub duty_percent: Option<u32>,
     pub duty_window_s: Option<u64>,
+    pub piece_gap_ms: Option<u64>,
 }
 
 /// The scheduler profile for a mode, route preset and sensing.
@@ -647,6 +651,9 @@ pub fn profile_for(mode: &str, preset: PathPreset, senses_voice: bool, t: &Tunin
     if let Some(v) = t.duty_window_s {
         p.duty_window_ms = v * 1000;
     }
+    if let Some(v) = t.piece_gap_ms {
+        p.piece_gap_ms = v;
+    }
     p
 }
 
@@ -676,8 +683,6 @@ pub fn piece_cap(mode: &str, piece_bytes: Option<usize>) -> Option<usize> {
 }
 /// Bytes per write for a frame bigger than the radio's piece size.
 const FRAME_CHUNK: usize = 32;
-/// Margin after a piece's estimated air time before the next piece.
-const PIECE_GAP_MS: u64 = 400;
 
 /// Split a burst into contiguous pieces of whole items (`ends`: where
 /// each item ends), at most `cap` bytes each where an item allows it.
@@ -731,6 +736,7 @@ impl SerialIo {
         mut self,
         jobs: std::sync::mpsc::Receiver<(Vec<u64>, Vec<u8>, Vec<usize>)>,
         piece_bytes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        piece_gap_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
         on_air_ms: impl Fn(usize) -> u64,
     ) {
         use std::sync::mpsc::TryRecvError;
@@ -760,7 +766,8 @@ impl SerialIo {
             let mut last = 0;
             for (i, piece) in pieces.iter().enumerate() {
                 if i > 0 {
-                    let wait = Duration::from_millis(on_air_ms(last) + PIECE_GAP_MS);
+                    let gap = piece_gap_ms.load(std::sync::atomic::Ordering::Relaxed);
+                    let wait = Duration::from_millis(on_air_ms(last) + gap);
                     if self.read_for(wait).is_err() {
                         return;
                     }
@@ -1115,6 +1122,9 @@ pub async fn run_serial(
         let (wr_tx, wr_rx) = std::sync::mpsc::channel::<(Vec<u64>, Vec<u8>, Vec<usize>)>();
         let piece_shared = piece_bytes.clone();
         let prof = make_profile(&persist);
+        // Follows the profile when the route preset changes.
+        let piece_gap = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(prof.piece_gap_ms));
+        let gap_shared = piece_gap.clone();
         let on_air_ms = move |len: usize| {
             prof.tail_ms + (len as u64 * 1000) / prof.payload_rate_bps.max(1) as u64
         };
@@ -1124,7 +1134,7 @@ pub async fn run_serial(
             xonxoff: p.xonxoff,
             xoff: false,
         };
-        std::thread::spawn(move || io.run(wr_rx, piece_shared, on_air_ms));
+        std::thread::spawn(move || io.run(wr_rx, piece_shared, gap_shared, on_air_ms));
         drop(io_tx);
         let mut sched = Scheduler::new(make_profile(&persist), epoch.elapsed().as_nanos() as u64);
         persist.restore(&mut sched, now());
@@ -1289,7 +1299,8 @@ pub async fn run_serial(
                         p.tap.event("written", serde_json::json!({ "bytes": len }));
                         let blocked_ms = handed_at.pop_front().map_or(0, |t| now().saturating_sub(t));
                         persist.fresh_until = persist.fresh_until.max(now() + PREFLIGHT_QUIET_MS);
-                        if !emit(&evt, vec![PortEvt::Written { port: p.name.clone(), blocked_ms }]).await {
+                        let last_air_ms = sched.profile().air_ms(len);
+                        if !emit(&evt, vec![PortEvt::Written { port: p.name.clone(), blocked_ms, last_air_ms }]).await {
                             return;
                         }
                         sched.on_port_accepted_tail(now(), len);
@@ -1351,7 +1362,9 @@ pub async fn run_serial(
                     }
                     Some(other) => {
                         if persist.apply(&other, now(), Some(&mut sched), &p.tap) {
-                            sched.set_profile(make_profile(&persist));
+                            let prof = make_profile(&persist);
+                            piece_gap.store(prof.piece_gap_ms, std::sync::atomic::Ordering::Relaxed);
+                            sched.set_profile(prof);
                         }
                     }
                 },
@@ -1388,6 +1401,23 @@ pub async fn run_serial(
 mod tests {
     use super::*;
     use aether_ddt2::{wrap, EscapeSet, PayloadEncoding};
+
+    #[test]
+    fn overs_through_a_repeater_wait_for_its_reply() {
+        let none = Tuning::default();
+        let gap = |preset| profile_for("fast", preset, false, &none).piece_gap_ms;
+        assert_eq!(gap(PathPreset::Direct), 400);
+        assert_eq!(gap(PathPreset::Repeater), 3_500);
+        assert_eq!(gap(PathPreset::Reflector), 3_500);
+        let set = Tuning {
+            piece_gap_ms: Some(6_000),
+            ..Tuning::default()
+        };
+        assert_eq!(
+            profile_for("fast", PathPreset::Repeater, true, &set).piece_gap_ms,
+            6_000
+        );
+    }
 
     #[test]
     fn dtr_only_for_kenwood_radios() {

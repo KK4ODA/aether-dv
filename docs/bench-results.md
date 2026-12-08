@@ -209,4 +209,6 @@ The receipts waited for overs that never came. The D750's line was rebuilt from 
 
 **Fixed in 0.3.16:** the incoming wait is 6 s and the ride time 2 s. A receipt should now go out about 4 to 10 s after the line arrives.
 
-**Open:** why the TM-D750's later overs are lost through W4DOC C while the IC-9700's arrive. The D750 has no CI-V, so its key-up and air times are not recorded.
+**Open:** why the TM-D750's later overs are lost through W4DOC C while the IC-9700's arrive. The D750 has no CI-V, so its key-up and air times are not recorded. The D750 is in a truck with a tribander, so its path to the repeater is weaker than the IC-9700's roof antenna, but all 9 of its first overs arrived. The likely cause is the repeater's reply to each over: Aether DV wrote the next over 0.4 s after the last one's estimated end, and one reply from W4DOC C began about 2.6 s after an over. The IC-9700 holds data written while it receives (bench Test 1, reverse); the D750 may drop it.
+
+**Changed in 0.3.17:** through a repeater or reflector the gap between overs is 3.5 s (`piece_gap_ms` under `[port.route]`; direct ports keep 0.4 s).

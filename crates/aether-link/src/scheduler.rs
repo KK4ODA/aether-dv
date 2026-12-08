@@ -54,6 +54,12 @@ pub struct ModeProfile {
     pub duty_window_ms: Millis,
     /// Extra allowance above the budget for Control and Chat.
     pub reserve_permille: u32,
+    /// Pause after one over's estimated air time before the next over of
+    /// the same burst is written. Through a repeater it lets the
+    /// repeater's reply to the last over end first: a radio that drops
+    /// data written while it receives (the TM-D750, probably) lost about
+    /// half its later overs through W4DOC C with 400 ms (2026-12-08).
+    pub piece_gap_ms: Millis,
 }
 
 /// Courtesy presets for the path a port uses (docs/10 §4.4, §4.11).
@@ -86,6 +92,7 @@ impl ModeProfile {
             duty_permille: 0,
             duty_window_ms: 600_000,
             reserve_permille: 0,
+            piece_gap_ms: 400,
         }
     }
 
@@ -116,6 +123,7 @@ impl ModeProfile {
                 duty_permille: 250,
                 duty_window_ms: 600_000,
                 reserve_permille: 20,
+                piece_gap_ms: 3_500,
                 ..self
             },
             PathPreset::Reflector => ModeProfile {
@@ -128,6 +136,7 @@ impl ModeProfile {
                 duty_permille: 100,
                 duty_window_ms: 600_000,
                 reserve_permille: 20,
+                piece_gap_ms: 3_500,
                 ..self
             },
         };
