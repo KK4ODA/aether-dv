@@ -10,6 +10,8 @@
 
 use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aether_geo::{Fix, GeoError, Lines};
@@ -44,31 +46,122 @@ pub enum GpsEvt {
     Down(String),
 }
 
-/// Start reading the configured source. Events go to `tx`; the reader
-/// stops when the engine drops the receiver.
-pub fn spawn(cfg: &GpsConfig, tx: mpsc::Sender<GpsEvt>) {
-    let Ok(mode) = cfg.mode() else {
-        return; // checked when the configuration was loaded
+/// Where readers send events: each tagged with the reader's generation,
+/// so the engine can drop what an old reader sent after a change.
+pub type GpsTx = mpsc::Sender<(u64, GpsEvt)>;
+
+/// A running reader. Dropping it stops the reader and frees its port or
+/// socket (a serial reader within half a second).
+pub struct GpsTask {
+    stop: Arc<AtomicBool>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for GpsTask {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = &self.task {
+            t.abort();
+        }
+    }
+}
+
+/// A reader's way out: its generation, the channel, and its stop flag.
+struct Out {
+    gen: u64,
+    tx: GpsTx,
+    stop: Arc<AtomicBool>,
+}
+
+impl Out {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    /// `Err` when the reader should stop.
+    async fn send(&self, e: GpsEvt) -> Result<(), ()> {
+        if self.stopped() {
+            return Err(());
+        }
+        self.tx.send((self.gen, e)).await.map_err(|_| ())
+    }
+
+    fn blocking_send(&self, e: GpsEvt) -> Result<(), ()> {
+        if self.stopped() {
+            return Err(());
+        }
+        self.tx.blocking_send((self.gen, e)).map_err(|_| ())
+    }
+}
+
+/// Start reading the configured source, events tagged `gen`. `None` when
+/// the section is invalid (checked before this is called).
+pub fn spawn(cfg: &GpsConfig, gen: u64, tx: GpsTx) -> Option<GpsTask> {
+    let mode = cfg.mode().ok()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let out = Out {
+        gen,
+        tx,
+        stop: stop.clone(),
     };
-    match mode {
+    let task = match mode {
         GpsSource::Serial { path, baud } => {
             let _ = std::thread::Builder::new()
                 .name("gps".into())
-                .spawn(move || serial_loop(&path, baud, &tx));
+                .spawn(move || serial_loop(&path, baud, &out));
+            None
         }
-        GpsSource::Connect(addr) => {
-            tokio::spawn(async move { tcp_loop(&addr, &tx).await });
-        }
+        GpsSource::Connect(addr) => Some(tokio::spawn(async move { tcp_loop(&addr, &out).await })),
         GpsSource::Listen(addr) => {
-            tokio::spawn(async move { listen_loop(addr, false, &tx).await });
+            Some(tokio::spawn(
+                async move { listen_loop(addr, false, &out).await },
+            ))
         }
         GpsSource::WebSocket(addr) => {
-            tokio::spawn(async move { listen_loop(addr, true, &tx).await });
+            Some(tokio::spawn(
+                async move { listen_loop(addr, true, &out).await },
+            ))
         }
         GpsSource::Udp { bind, group } => {
-            tokio::spawn(async move { udp_loop(bind, group, &tx).await });
+            Some(tokio::spawn(
+                async move { udp_loop(bind, group, &out).await },
+            ))
         }
-    }
+    };
+    Some(GpsTask { stop, task })
+}
+
+/// Serial ports on this computer, with a description where the system
+/// gives one ("COM9", "USB GPS (u-blox)").
+pub fn serial_ports() -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = serialport::available_ports()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| {
+            let what = match p.port_type {
+                serialport::SerialPortType::UsbPort(u) => {
+                    let mut w = u.product.unwrap_or_default();
+                    if let Some(m) = u.manufacturer.filter(|m| !w.contains(m.as_str())) {
+                        w = if w.is_empty() {
+                            m
+                        } else {
+                            format!("{w} ({m})")
+                        };
+                    }
+                    if w.is_empty() {
+                        "USB".into()
+                    } else {
+                        w
+                    }
+                }
+                serialport::SerialPortType::BluetoothPort => "Bluetooth".into(),
+                _ => String::new(),
+            };
+            (p.port_name, what)
+        })
+        .collect();
+    v.sort();
+    v
 }
 
 /// This computer's IPv4 addresses that a phone can send to: the one on
@@ -223,8 +316,11 @@ fn json_fix(t: &str) -> Option<Fix> {
     pick(obj).or_else(|| obj.values().filter_map(|x| x.as_object()).find_map(pick))
 }
 
-fn serial_loop(path: &str, baud: u32, tx: &mpsc::Sender<GpsEvt>) {
+fn serial_loop(path: &str, baud: u32, tx: &Out) {
     loop {
+        if tx.stopped() {
+            return;
+        }
         let opened = serialport::new(path, baud)
             .timeout(Duration::from_millis(500))
             .open();
@@ -249,6 +345,9 @@ fn serial_loop(path: &str, baud: u32, tx: &mpsc::Sender<GpsEvt>) {
                 let mut heard = Instant::now();
                 let mut quiet_told = false;
                 loop {
+                    if tx.stopped() {
+                        return;
+                    }
                     match port.read(&mut buf) {
                         Ok(n) if n > 0 => {
                             heard = Instant::now();
@@ -288,7 +387,7 @@ fn serial_loop(path: &str, baud: u32, tx: &mpsc::Sender<GpsEvt>) {
     }
 }
 
-async fn tcp_loop(addr: &str, tx: &mpsc::Sender<GpsEvt>) {
+async fn tcp_loop(addr: &str, tx: &Out) {
     loop {
         let down = match tokio::time::timeout(QUIET, tokio::net::TcpStream::connect(addr)).await {
             Err(_) => format!("{addr}: no answer within {} s", QUIET.as_secs()),
@@ -307,11 +406,7 @@ async fn tcp_loop(addr: &str, tx: &mpsc::Sender<GpsEvt>) {
 
 /// Read one TCP connection until it ends. `None` when the engine has
 /// gone, otherwise why the connection ended.
-async fn read_stream(
-    mut stream: tokio::net::TcpStream,
-    name: &str,
-    tx: &mpsc::Sender<GpsEvt>,
-) -> Option<String> {
+async fn read_stream(mut stream: tokio::net::TcpStream, name: &str, tx: &Out) -> Option<String> {
     tx.send(GpsEvt::Up(name.to_string())).await.ok()?;
     let mut reader = Reader::default();
     let mut buf = [0u8; 1024];
@@ -331,11 +426,7 @@ async fn read_stream(
 
 /// Read one WebSocket connection until it ends; as `read_stream`. Each
 /// text or binary message is read as complete lines.
-async fn read_ws(
-    stream: tokio::net::TcpStream,
-    name: &str,
-    tx: &mpsc::Sender<GpsEvt>,
-) -> Option<String> {
+async fn read_ws(stream: tokio::net::TcpStream, name: &str, tx: &Out) -> Option<String> {
     let cfg = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(MAX_PACKET))
         .max_frame_size(Some(MAX_PACKET));
@@ -370,7 +461,7 @@ async fn read_ws(
 
 /// Accept connections from the phone, one at a time: plain TCP, or
 /// WebSocket when `ws`.
-async fn listen_loop(addr: SocketAddr, ws: bool, tx: &mpsc::Sender<GpsEvt>) {
+async fn listen_loop(addr: SocketAddr, ws: bool, tx: &Out) {
     let kind = if ws { "websocket" } else { "tcp" };
     let port = addr.port();
     loop {
@@ -437,7 +528,7 @@ fn udp_socket(bind: SocketAddr, group: Option<Ipv4Addr>) -> std::io::Result<toki
     tokio::net::UdpSocket::from_std(s.into())
 }
 
-async fn udp_loop(bind: SocketAddr, group: Option<Ipv4Addr>, tx: &mpsc::Sender<GpsEvt>) {
+async fn udp_loop(bind: SocketAddr, group: Option<Ipv4Addr>, tx: &Out) {
     let port = bind.port();
     loop {
         let sock = match udp_socket(bind, group) {
@@ -518,11 +609,12 @@ mod tests {
             .port()
     }
 
-    async fn next(rx: &mut mpsc::Receiver<GpsEvt>) -> GpsEvt {
+    async fn next(rx: &mut mpsc::Receiver<(u64, GpsEvt)>) -> GpsEvt {
         tokio::time::timeout(Duration::from_secs(5), rx.recv())
             .await
             .expect("an event")
             .expect("open")
+            .1
     }
 
     #[test]
@@ -553,7 +645,7 @@ mod tests {
         // GPS2IP "TCP Client": the phone connects to us.
         let port = free_port();
         let (tx, mut rx) = mpsc::channel(16);
-        spawn(&gps_cfg(&format!("listen = \"127.0.0.1:{port}\"")), tx);
+        let _task = spawn(&gps_cfg(&format!("listen = \"127.0.0.1:{port}\"")), 1, tx);
         assert!(matches!(next(&mut rx).await, GpsEvt::Waiting(w) if w.contains(&port.to_string())));
         let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
@@ -570,7 +662,7 @@ mod tests {
         // GPS2IP "UDP Client": datagrams, each complete.
         let port = free_port();
         let (tx, mut rx) = mpsc::channel(16);
-        spawn(&gps_cfg(&format!("udp = \"127.0.0.1:{port}\"")), tx);
+        let _task = spawn(&gps_cfg(&format!("udp = \"127.0.0.1:{port}\"")), 1, tx);
         assert!(matches!(next(&mut rx).await, GpsEvt::Waiting(_)));
         let u = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         u.send_to(gga.trim().as_bytes(), ("127.0.0.1", port))
@@ -582,7 +674,11 @@ mod tests {
         // GPS2IP "WebSocket": the phone connects to ws://us:port/.
         let port = free_port();
         let (tx, mut rx) = mpsc::channel(16);
-        spawn(&gps_cfg(&format!("websocket = \"127.0.0.1:{port}\"")), tx);
+        let _task = spawn(
+            &gps_cfg(&format!("websocket = \"127.0.0.1:{port}\"")),
+            1,
+            tx,
+        );
         assert!(matches!(next(&mut rx).await, GpsEvt::Waiting(_)));
         let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/gps"))
             .await
@@ -614,6 +710,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dropping_the_task_frees_the_port_for_the_next_reader() {
+        let port = free_port();
+        let cfg = gps_cfg(&format!("listen = \"127.0.0.1:{port}\""));
+        let (tx, mut rx) = mpsc::channel(16);
+        let first = spawn(&cfg, 1, tx.clone());
+        assert!(matches!(next(&mut rx).await, GpsEvt::Waiting(_)));
+        drop(first);
+        let _second = spawn(&cfg, 2, tx);
+        // The new reader listens (perhaps after one retry), tagged 2.
+        loop {
+            let (gen, e) = tokio::time::timeout(Duration::from_secs(8), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(gen, 2, "{e:?}");
+            if matches!(e, GpsEvt::Waiting(_)) {
+                break;
+            }
+        }
+        assert!(tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
     async fn tcp_stream_like_gps2ip() {
         // A server that sends NMEA to whoever connects, then closes.
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -627,13 +748,13 @@ mod tests {
             }
         });
         let (tx, mut rx) = mpsc::channel(16);
-        spawn(&gps_cfg(&format!("tcp = \"{addr}\"")), tx);
-        assert_eq!(rx.recv().await, Some(GpsEvt::Up(format!("tcp {addr}"))));
-        let Some(GpsEvt::Fix(f)) = rx.recv().await else {
+        let _task = spawn(&gps_cfg(&format!("tcp = \"{addr}\"")), 1, tx);
+        assert_eq!(next(&mut rx).await, GpsEvt::Up(format!("tcp {addr}")));
+        let GpsEvt::Fix(f) = next(&mut rx).await else {
             panic!("no fix")
         };
         assert!((f.lat - (33.0 + 44.94 / 60.0)).abs() < 1e-6);
-        let Some(GpsEvt::Down(why)) = rx.recv().await else {
+        let GpsEvt::Down(why) = next(&mut rx).await else {
             panic!("no down")
         };
         assert!(why.contains("closed"), "{why}");

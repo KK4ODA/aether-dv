@@ -1,6 +1,10 @@
 # Live position from a GPS or a phone
 
-Aether DV can send this station's position from a live GPS fix. The fix comes from a USB or serial GPS, or from a phone app that shares the phone's GPS over the network. GPS2IP on the iPhone is the app described here. The `[gps]` section of the configuration file says where the fix comes from. The Stations view shows the GPS state at the top and this station as the first row.
+Aether DV can send this station's position from a live GPS fix. The fix comes from a USB or serial GPS, or from a phone app that shares the phone's GPS over the network. GPS2IP on the iPhone is the app described here.
+
+Set it up in the app under **My position** (since 0.3.20): choose the source, fill in the port or the phone's address, and click **Save and use now**. The view shows what to set in GPS2IP. Settings saved there replace `[gps]` and `[position]` in the configuration file until those sections change in the file. The rest of this page gives the same settings as configuration file lines, and explains the networks behind them.
+
+The **Map** view shows this station and every station that has sent a position.
 
 **Send my position** sends a fix that is less than 2 minutes old. Without one, it sends `[position]` if you have one. With `beacon_min = N`, the position also goes out by itself every N minutes, but only after the station has moved 200 m. The first goes out at the first fix.
 

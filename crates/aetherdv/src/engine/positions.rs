@@ -4,7 +4,7 @@
 
 use aether_geo::{Fix, Format, Report};
 
-use crate::config::{GpsConfig, GpsSource};
+use crate::config::{GpsConfig, GpsSource, PositionConfig};
 use crate::gps::GpsEvt;
 
 /// A GPS fix older than this is not sent.
@@ -106,6 +106,43 @@ pub enum PosCmd {
         port: String,
         format: Option<String>,
     },
+    /// The position settings in use, and what the app needs to edit them.
+    Settings,
+    /// Use these `[gps]` and `[position]` (JSON, or null for none) instead
+    /// of the configuration file's, until the file's change.
+    Configure { gps: Value, position: Value },
+    /// Back to the configuration file's settings.
+    Reset,
+}
+
+/// Settings key for position settings chosen in the app.
+const POSITION_KEY: &str = "position.app";
+
+/// What `position.configure` stores: the settings, and the configuration
+/// file's sections they replace (so a change to the file wins).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedPosition {
+    gps: Option<GpsConfig>,
+    position: Option<PositionConfig>,
+    file: Value,
+}
+
+/// A section from the app: null for none; null fields left out so the
+/// defaults apply.
+fn section<T: serde::de::DeserializeOwned>(v: Value, name: &str) -> Result<Option<T>, ApiError> {
+    let v = match v {
+        Value::Null => return Ok(None),
+        Value::Object(m) => Value::Object(m.into_iter().filter(|(_, x)| !x.is_null()).collect()),
+        _ => {
+            return Err(ApiError::new(
+                E_INVALID,
+                format!("{name} must be an object or null"),
+            ))
+        }
+    };
+    serde_json::from_value(v)
+        .map(Some)
+        .map_err(|e| ApiError::new(E_INVALID, format!("{name}: {e}")))
 }
 
 fn position_json(p: &PositionRow) -> Value {
@@ -171,7 +208,144 @@ impl Engine {
                 .map(|v| Value::Array(v.iter().map(position_json).collect()))
                 .map_err(|e| ApiError::new(E_INTERNAL, e.to_string())),
             PosCmd::Send { port, format } => self.send_position(&port, format.as_deref()).await,
+            PosCmd::Settings => Ok(self.position_settings_json(true)),
+            PosCmd::Configure { gps, position } => self.configure_position(gps, position),
+            PosCmd::Reset => {
+                let _ = self.store.delete_setting(POSITION_KEY);
+                let (g, p) = self.position_file.clone();
+                self.log(
+                    "info",
+                    None,
+                    "position: using the configuration file's settings",
+                );
+                self.apply_position(g, p, false);
+                Ok(self.position_settings_json(true))
+            }
         }
+    }
+
+    fn position_file_json(&self) -> Value {
+        json!({ "gps": self.position_file.0, "position": self.position_file.1 })
+    }
+
+    fn port_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.ports.keys().cloned().collect();
+        v.sort();
+        v
+    }
+
+    /// At start: the settings chosen in the app, unless the configuration
+    /// file's `[gps]` or `[position]` changed since they were saved.
+    pub(super) fn load_position_settings(&mut self) {
+        let (mut gps, mut position) = self.position_file.clone();
+        let mut in_app = false;
+        if let Some(text) = self.store.setting(POSITION_KEY).ok().flatten() {
+            let names = self.port_names();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            match serde_json::from_str::<SavedPosition>(&text) {
+                Ok(s) if s.file != self.position_file_json() => {
+                    let _ = self.store.delete_setting(POSITION_KEY);
+                    self.log(
+                        "info",
+                        None,
+                        "position: [gps] or [position] in the configuration file changed, so the file's settings replace the ones chosen in the app",
+                    );
+                }
+                Ok(s) => match s.gps.as_ref().map(|g| g.check(&names)) {
+                    Some(Err(m)) => self.log(
+                        "warn",
+                        None,
+                        &format!("position: the GPS settings chosen in the app no longer fit ({m}); using the configuration file's"),
+                    ),
+                    _ => {
+                        (gps, position, in_app) = (s.gps, s.position, true);
+                        self.log("info", None, "position: using the settings chosen in the app");
+                    }
+                },
+                Err(_) => {
+                    let _ = self.store.delete_setting(POSITION_KEY);
+                }
+            }
+        }
+        self.apply_position(gps, position, in_app);
+    }
+
+    /// Use these settings now: stops the old GPS reader, starts the new.
+    fn apply_position(
+        &mut self,
+        gps: Option<GpsConfig>,
+        position: Option<PositionConfig>,
+        in_app: bool,
+    ) {
+        self.gps_task = None;
+        self.gps_gen += 1;
+        self.own_position = position;
+        self.position_in_app = in_app;
+        self.gps = gps.map(GpsState::new);
+        if let Some(g) = &self.gps {
+            let msg = format!("GPS: reading {}", g.cfg.source());
+            self.gps_task = crate::gps::spawn(&g.cfg, self.gps_gen, self.gps_tx.clone());
+            self.log("info", None, &msg);
+        }
+        self.publish("position.settings", self.position_settings_json(false));
+        let status = self.gps.as_ref().map_or(Value::Null, GpsState::json);
+        self.publish("gps.status", status);
+    }
+
+    fn configure_position(&mut self, gps: Value, position: Value) -> Result<Value, ApiError> {
+        let gps: Option<GpsConfig> = section(gps, "gps")?;
+        let position: Option<PositionConfig> = section(position, "position")?;
+        let names = self.port_names();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        if let Some(g) = &gps {
+            g.check(&names)
+                .map_err(|m| ApiError::new(E_INVALID, format!("gps: {m}")))?;
+        }
+        if let Some(p) = &position {
+            p.check()
+                .map_err(|m| ApiError::new(E_INVALID, format!("position: {m}")))?;
+        }
+        let saved = SavedPosition {
+            gps: gps.clone(),
+            position: position.clone(),
+            file: self.position_file_json(),
+        };
+        let text =
+            serde_json::to_string(&saved).map_err(|e| ApiError::new(E_INTERNAL, e.to_string()))?;
+        self.store
+            .set_setting(POSITION_KEY, &text, unix_ms())
+            .map_err(|e| ApiError::new(E_INTERNAL, e.to_string()))?;
+        self.log("info", None, "position: settings saved in the app");
+        self.apply_position(gps, position, true);
+        Ok(self.position_settings_json(true))
+    }
+
+    /// The settings in use; with `full`, also this computer's addresses
+    /// and serial ports (slower; only on request).
+    pub(super) fn position_settings_json(&self, full: bool) -> Value {
+        let mut v = json!({
+            "gps": self.gps.as_ref().map(|g| &g.cfg),
+            "position": self.own_position,
+            "chosenInApp": self.position_in_app,
+            "file": self.position_file_json(),
+            "ports": self.port_names(),
+        });
+        if full {
+            let radio_paths: Vec<Value> = self.config_summary["ports"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|p| p.get("path").cloned()).collect())
+                .unwrap_or_default();
+            v["here"] = json!(crate::gps::local_ipv4()
+                .iter()
+                .map(|ip| ip.to_string())
+                .collect::<Vec<_>>());
+            v["serialPorts"] = json!(crate::gps::serial_ports()
+                .into_iter()
+                .map(|(name, what)| json!({ "name": name, "what": what }))
+                .collect::<Vec<_>>());
+            v["radioPaths"] = Value::Array(radio_paths);
+        }
+        v
     }
 }
 

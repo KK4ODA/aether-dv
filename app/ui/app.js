@@ -413,6 +413,12 @@ function onEvent(topic, d) {
     case 'gps.status':
       S.gps = d;
       break;
+    case 'position.settings':
+      // The event leaves out this computer's addresses and serial ports.
+      S.posSettings = { ...(S.posSettings || {}), ...d };
+      S.ownPosition = d.position ? { lat: d.position.lat, lon: d.position.lon, comment: d.position.comment } : null;
+      if (PosForm && !PosForm.dirty) PosForm = null;
+      break;
     case 'transfer.progress': {
       const prev = S.transfers.get(d.id);
       if (!prev || prev.state !== d.state) {
@@ -505,7 +511,7 @@ function renderAll() {
   renderRail();
   renderDrawer();
   const main = $('#main');
-  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, stations: renderStations, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics };
+  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, stations: renderStations, position: renderPosition, map: renderMap, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics };
   (views[S.view] || renderChat)(main);
   if (S.portOpen) renderPort();
 }
@@ -1878,8 +1884,9 @@ function gpsWords() {
 
 function positionControls() {
   if (!S.ownPosition && !S.gps) {
-    return h('span', { class: 'muted', style: 'margin-left:auto' },
-      'To send your position, add [position] or [gps] to your configuration file.');
+    return h('span', { style: 'margin-left:auto; display:flex; gap:var(--s4); align-items:center' },
+      h('span', { class: 'muted' }, 'No position set up yet.'),
+      h('a', { class: 'btn', href: '#position' }, 'Set up my position'));
   }
   const ports = S.ports.filter((p) => p.kind === 'serial' || p.kind === 'ratflector');
   const via = h('select', { class: 'field', 'aria-label': 'Port for your position' },
@@ -1978,10 +1985,10 @@ function myPosition() {
     item('Source', 'GPS fix ', agoSpan(f.at), g.device ? ` (${g.device})` : '', now);
   } else if (g) {
     const state = gpsWords().replace(/^GPS: /, '');
-    item('Source', fromConfig ? `[position] in the configuration file, because the GPS has ${f ? 'no fix now' : 'no fix'}` : `GPS: ${state}`);
+    item('Source', fromConfig ? `Fixed position, because the GPS has ${f ? 'no fix now' : 'no fix'} (${state})` : `GPS: ${state}`);
     if (f && !fromConfig) item('Last fix', agoSpan(f.at));
   } else {
-    item('Source', '[position] in the configuration file');
+    item('Source', 'Fixed position');
   }
   const sent = S.positions.get(S.me);
   item('Last sent', sent ? h('span', {}, `${hms(sent.receivedAt)} (`, agoSpan(sent.receivedAt), ')') : 'Not sent yet');
@@ -1989,7 +1996,8 @@ function myPosition() {
   const hint = !live && gpsSendTo();
   const down = g && !live && g.state === 'down';
   return h('section', { class: 'mypos', 'aria-label': 'My position' },
-    h('h2', {}, `${S.me} (this station)`),
+    h('div', { class: 'mypos-head' }, h('h2', {}, `${S.me} (this station)`),
+      S.view !== 'position' ? h('a', { class: 'btn quiet', href: '#position' }, 'Change settings') : null),
     h('dl', {}, ...items),
     down ? h('p', { class: 'error-text' }, g.why) : null,
     hint ? h('p', { class: 'muted' }, hint) : null);
@@ -2039,6 +2047,1258 @@ function renderStations(main) {
         return h('tr', {}, h('td', { class: 'call' }, s.callsign), h('td', {}, s.lastHeard ? `${ago(s.lastHeard)} ago` : ''),
           h('td', {}, s.software || ''), h('td', {}, pos ? fmtPos(pos.lat, pos.lon) : ''), h('td', {}, pos ? pos.comment || '' : ''));
       }))) : h('p', { class: 'empty' }, 'No stations heard yet.'))));
+}
+
+// ---------------------------------------------------------------- position
+// Where this station's position comes from, set in the app. The engine
+// keeps these settings instead of the configuration file's [gps] and
+// [position] until those sections change in the file.
+
+const GPS2IP_METHODS = [
+  ['socket', 'Socket (recommended)'],
+  ['tcpclient', 'TCP Client'],
+  ['udp', 'UDP Client'],
+  ['multicast', 'UDP Push - Multicast'],
+  ['taip', 'TAIP UDP Server'],
+  ['websocket', 'WebSocket'],
+];
+
+const SYMBOLS = [
+  ['/>', 'Car'], ['/k', 'Pickup truck'], ['/v', 'Van'], ['/j', 'Jeep'], ['/R', 'Recreational vehicle'],
+  ['/u', 'Truck (18-wheeler)'], ['/U', 'Bus'], ['/b', 'Bicycle'], ['/[', 'Person on foot'],
+  ['/-', 'House'], ['/y', 'House with antenna'], ['/o', 'Emergency operations centre'],
+  ['/a', 'Ambulance'], ['/f', 'Fire truck'], ['/Y', 'Sailboat'], ['/s', 'Power boat'],
+];
+
+const AUTO_MIN = [0, 2, 5, 10, 15, 30, 60];
+const HOTSPOT_PHONE = '172.20.10.1';
+
+let PosForm = null; // { D, dirty, el, status, error, busy }
+
+async function loadPosSettings() {
+  S.posLoading = true;
+  try {
+    S.posSettings = await Engine.call('position.settings', {});
+    S.posError = '';
+  } catch (e) {
+    S.posError = e.message;
+  } finally {
+    S.posLoading = false;
+    render();
+  }
+}
+
+// A port number from a [gps] listen/udp/websocket value: 11123, "11123"
+// or "address:port".
+function portOf(v, dflt) {
+  if (v == null) return dflt;
+  const m = String(v).match(/(\d+)\s*$/);
+  return m ? Number(m[1]) : dflt;
+}
+
+// The form's draft from the settings in use.
+function posDraft(st) {
+  const g = st.gps;
+  const p = st.position;
+  const D = {
+    src: 'none', serial: '', baud: 4800, method: 'socket', phone: HOTSPOT_PHONE, port: 11123, group: '',
+    fixed: !!p, lat: p ? String(p.lat) : '', lon: p ? String(p.lon) : '',
+    symbol: (g && g.symbol) || (p && p.symbol) || '/>',
+    comment: (g && g.comment) || (p && p.comment !== 'Aether DV' ? p.comment : '') || '',
+    auto: (g && g.beacon_min) || 0,
+    autoPort: (g && g.port) || '',
+  };
+  if (!g) {
+    if (p && !(p.symbol)) D.symbol = '/-';
+    return D;
+  }
+  if (g.serial) Object.assign(D, { src: 'serial', serial: g.serial, baud: g.baud || 4800 });
+  else if (g.tcp) {
+    const i = g.tcp.lastIndexOf(':');
+    Object.assign(D, { src: 'phone', method: 'socket', phone: g.tcp.slice(0, i), port: Number(g.tcp.slice(i + 1)) });
+  } else if (g.listen != null) Object.assign(D, { src: 'phone', method: 'tcpclient', port: portOf(g.listen, 11123) });
+  else if (g.websocket != null) Object.assign(D, { src: 'phone', method: 'websocket', port: portOf(g.websocket, 11124) });
+  else if (g.udp != null) Object.assign(D, { src: 'phone', method: g.group ? 'multicast' : 'udp', port: portOf(g.udp, 11123), group: g.group || '' });
+  return D;
+}
+
+// The settings to send to the engine, or an error in words.
+function posFromDraft(D, ports) {
+  const num = (v) => Number(String(v).trim().replace(',', '.'));
+  let position = null;
+  if (D.fixed) {
+    const lat = num(D.lat);
+    const lon = num(D.lon);
+    if (String(D.lat).trim() === '' || !(lat >= -90 && lat <= 90)) return { error: 'Latitude must be a number from -90 to 90, such as 33.749 (south is negative).' };
+    if (String(D.lon).trim() === '' || !(lon >= -180 && lon <= 180)) return { error: 'Longitude must be a number from -180 to 180, such as -84.388 (west is negative).' };
+    position = { lat, lon, symbol: D.symbol, comment: D.comment.trim() || null };
+  }
+  let gps = null;
+  if (D.src === 'serial') {
+    if (!D.serial.trim()) return { error: 'Choose the GPS receiver\'s serial port.' };
+    gps = { serial: D.serial.trim(), baud: Number(D.baud) };
+  } else if (D.src === 'phone') {
+    const port = Number(D.port);
+    if (!(port >= 1 && port <= 65535)) return { error: 'The port must be a number from 1 to 65535, as GPS2IP shows it.' };
+    if (D.method === 'socket') {
+      if (!D.phone.trim()) return { error: 'Enter the phone\'s address, as GPS2IP shows it.' };
+      gps = { tcp: `${D.phone.trim()}:${port}` };
+    } else if (D.method === 'tcpclient') gps = { listen: port };
+    else if (D.method === 'websocket') gps = { websocket: port };
+    else if (D.method === 'multicast') {
+      if (!/^\s*2(2[4-9]|3\d)\.\d+\.\d+\.\d+\s*$/.test(D.group)) return { error: 'Enter the multicast group GPS2IP shows, such as 239.255.1.1.' };
+      gps = { udp: port, group: D.group.trim() };
+    } else gps = { udp: port };
+  }
+  if (gps) {
+    gps.symbol = D.symbol;
+    gps.comment = D.comment.trim() || null;
+    if (Number(D.auto) > 0) {
+      gps.beacon_min = Number(D.auto);
+      if (ports.length > 1) {
+        if (!D.autoPort) return { error: 'Choose the port for automatic sending.' };
+        gps.port = D.autoPort;
+      }
+    }
+  }
+  return { gps, position };
+}
+
+// What to set in GPS2IP for the chosen method, with this computer's
+// addresses where the phone sends to us.
+function gps2ipSteps(D, here) {
+  const addr = here.length ? here.join(' or ') : "this computer's address";
+  const net = 'Under Network selection, choose Hotspot when this computer is on the iPhone\'s hotspot, or Wifi IP when both are on the same Wi-Fi.';
+  switch (D.method) {
+    case 'socket':
+      return [`In GPS2IP, choose Socket and set its port to ${D.port}. ${net}`,
+        `On the iPhone's hotspot the phone is always ${HOTSPOT_PHONE}. On a shared Wi-Fi, enter the address GPS2IP shows.`];
+    case 'tcpclient':
+      return [`In GPS2IP, choose TCP Client. In its settings, enter address ${addr} and port ${D.port}. ${net}`];
+    case 'udp':
+      return [`In GPS2IP, choose UDP Client. In its settings, enter address ${addr} and port ${D.port}. ${net}`];
+    case 'taip':
+      return [`In GPS2IP, choose TAIP UDP Server. In its settings, enter address ${addr} and port ${D.port}. TAIP reports carry no altitude. ${net}`];
+    case 'multicast':
+      return [`In GPS2IP, choose UDP Push - Multicast, and enter here the group and port its settings show. ${net}`];
+    case 'websocket':
+      return [`In GPS2IP, choose WebSocket and enter the server ${here.length ? here.map((a) => `ws://${a}:${D.port}/`).join(' or ') : `ws://this computer's address:${D.port}/`}. ${net}`];
+    default:
+      return [];
+  }
+}
+
+function renderPosition(main) {
+  const st = S.posSettings;
+  if (!st || !st.serialPorts) {
+    if (!S.posLoading && !S.posError) loadPosSettings();
+    main.replaceChildren(h('div', { class: 'doc' }, h('div', { class: 'doc-head' }, h('h1', {}, 'My position')),
+      S.posError ? h('p', { class: 'error-text' }, S.posError) : h('p', { class: 'muted' }, 'Loading…')));
+    return;
+  }
+  if (PosForm && main.contains(PosForm.el)) {
+    // Only the live status changes; the form keeps what is being typed.
+    PosForm.status.replaceChildren(myPosition() || h('p', { class: 'muted' }, 'No position set up yet.'));
+    return;
+  }
+  PosForm = { D: posDraft(st), dirty: false, error: '', busy: false };
+  PosForm.status = h('div', { class: 'pos-status' }, myPosition() || h('p', { class: 'muted' }, 'No position set up yet.'));
+  const saved = S.posSaved && Date.now() - S.posSaved < 5000;
+  S.posSaved = 0;
+  PosForm.body = h('div', { class: 'posform' });
+  PosForm.el = h('div', { class: 'doc posview' },
+    h('div', { class: 'doc-head' }, h('h1', {}, 'My position'),
+      saved ? h('span', { class: 'ok-text', role: 'status' }, 'Saved. The engine uses these settings now.') : null),
+    PosForm.status, PosForm.body);
+  drawPosForm();
+  main.replaceChildren(PosForm.el);
+  main.scrollTop = 0;
+}
+
+// Builds the form from the draft; keeps focus on the same control.
+function drawPosForm() {
+  const F = PosForm;
+  const D = F.D;
+  const st = S.posSettings;
+  const focusId = document.activeElement && document.activeElement.id;
+  const set = (k, redraw) => (e) => {
+    D[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    F.dirty = true;
+    F.error = '';
+    if (redraw) drawPosForm();
+  };
+  const field = (id, label, control, hint) => h('div', { class: 'prow' },
+    h('label', { for: id }, label), h('div', { class: 'pctl' }, control, hint ? h('p', { class: 'muted hint' }, hint) : null));
+  const input = (id, k, attrs = {}) => h('input', { class: 'field', id, value: D[k], oninput: set(k), ...attrs });
+  const select = (id, k, opts, redraw) => h('select', { class: 'field', id, onchange: set(k, redraw) },
+    ...opts.map(([v, l]) => h('option', { value: v, selected: String(D[k]) === String(v) ? true : null }, l)));
+
+  const here = st.here || [];
+  const src = h('fieldset', {}, h('legend', {}, 'Live position'),
+    ...[['none', 'None'], ['serial', 'USB or serial GPS receiver'], ['phone', 'Phone app (GPS2IP) over Wi-Fi, hotspot or Bluetooth']].map(([v, l]) =>
+      h('label', { class: 'radio' }, h('input', { type: 'radio', name: 'pos-src', id: `pos-src-${v}`, value: v, checked: D.src === v ? true : null, onchange: set('src', true) }), ` ${l}`)));
+
+  const kids = [src];
+  if (D.src === 'serial') {
+    const known = (st.serialPorts || []).map((p) => {
+      const radio = (st.radioPaths || []).includes(p.name);
+      return h('option', { value: p.name }, `${p.what || 'Serial port'}${radio ? ' (used by a radio)' : ''}`);
+    });
+    kids.push(h('fieldset', {}, h('legend', {}, 'GPS receiver'),
+      field('pos-serial', 'Serial port', h('span', { class: 'inline' },
+        input('pos-serial', 'serial', { list: 'pos-serial-list', placeholder: 'COM9', autocomplete: 'off' }),
+        h('datalist', { id: 'pos-serial-list' }, ...known),
+        h('button', { class: 'btn quiet', type: 'button', onclick: refreshPosEnv }, 'Refresh list')),
+      known.length ? `Ports on this computer: ${(st.serialPorts || []).map((p) => p.name).join(', ')}.` : 'No serial ports found. Plug in the GPS, then click Refresh list.'),
+      field('pos-baud', 'Speed', select('pos-baud', 'baud', [[4800, '4800 baud (most GPS receivers)'], [9600, '9600 baud']]),
+        'If the status says "no data", try the other speed.')));
+  }
+  if (D.src === 'phone') {
+    const steps = gps2ipSteps(D, here);
+    const rows = [field('pos-method', 'GPS2IP connection method', select('pos-method', 'method', GPS2IP_METHODS, true))];
+    if (D.method === 'socket') {
+      rows.push(field('pos-phone', "Phone's address", h('span', { class: 'inline' }, input('pos-phone', 'phone', { placeholder: HOTSPOT_PHONE }),
+        h('button', { class: 'btn quiet', type: 'button', onclick: () => { D.phone = HOTSPOT_PHONE; F.dirty = true; drawPosForm(); } }, `iPhone hotspot (${HOTSPOT_PHONE})`))));
+    }
+    if (D.method === 'multicast') rows.push(field('pos-group', 'Multicast group', input('pos-group', 'group', { placeholder: '239.255.1.1' })));
+    rows.push(field('pos-port', 'Port', input('pos-port', 'port', { inputmode: 'numeric', style: 'max-width:110px' })));
+    const inbound = D.method !== 'socket';
+    kids.push(h('fieldset', {}, h('legend', {}, 'Phone app'), ...rows,
+      h('div', { class: 'steps' }, ...steps.map((t) => h('p', {}, t)),
+        inbound ? h('p', {}, 'Windows asks once whether aetherdv may accept connections. Allow it, also on public networks: a phone hotspot usually counts as public.') : null,
+        inbound ? h('p', { class: 'muted' }, `This computer's address${here.length > 1 ? 'es' : ''} now: ${here.join(', ') || 'unknown'}. `,
+          h('button', { class: 'btn quiet', type: 'button', onclick: refreshPosEnv }, 'Check again')) : null)));
+  }
+
+  kids.push(h('fieldset', {}, h('legend', {}, D.src === 'none' ? 'Fixed position' : 'Fixed position (used when the GPS has no fix)'),
+    h('label', { class: 'radio' }, h('input', { type: 'checkbox', id: 'pos-fixed', checked: D.fixed ? true : null, onchange: set('fixed', true) }), ' Use a fixed position'),
+    D.fixed ? field('pos-lat', 'Latitude', h('span', { class: 'inline' }, input('pos-lat', 'lat', { inputmode: 'decimal', placeholder: '33.749', style: 'max-width:140px' }),
+      gpsFresh() ? h('button', { class: 'btn quiet', type: 'button', onclick: () => { D.lat = S.gps.fix.lat.toFixed(5); D.lon = S.gps.fix.lon.toFixed(5); F.dirty = true; drawPosForm(); } }, 'Use the current GPS fix') : null),
+    'Decimal degrees; south is negative.') : null,
+    D.fixed ? field('pos-lon', 'Longitude', input('pos-lon', 'lon', { inputmode: 'decimal', placeholder: '-84.388', style: 'max-width:140px' }), 'West is negative.') : null));
+
+  const ports = st.ports || [];
+  const symOpts = SYMBOLS.some(([v]) => v === D.symbol) ? SYMBOLS : [...SYMBOLS, [D.symbol, `Other (${D.symbol})`]];
+  const sendRows = [
+    field('pos-symbol', 'Symbol on maps', select('pos-symbol', 'symbol', symOpts)),
+    field('pos-comment', 'Comment', input('pos-comment', 'comment', { placeholder: 'Mobile', maxlength: 40 }), 'Sent with the position, such as "Mobile" or "Fulton EOC".'),
+  ];
+  if (D.src !== 'none') {
+    sendRows.push(field('pos-auto', 'Send automatically', select('pos-auto', 'auto', AUTO_MIN.map((m) => [m, m ? `Every ${m} min, after moving 200 m` : 'Off (only when I click Send my position)']), true)));
+    if (Number(D.auto) > 0 && ports.length > 1) {
+      sendRows.push(field('pos-autoport', 'On port', select('pos-autoport', 'autoPort', [['', 'Choose a port'], ...ports.map((p) => [p, p])])));
+    }
+  }
+  kids.push(h('fieldset', {}, h('legend', {}, 'Sending'), ...sendRows));
+
+  const file = st.file || {};
+  const fileHas = [file.gps ? '[gps]' : null, file.position ? '[position]' : null].filter(Boolean);
+  const where = st.chosenInApp
+    ? `Saved in the app. These settings replace ${fileHas.length ? fileHas.join(' and ') : '[gps] and [position]'} in the configuration file until you change those sections in the file.`
+    : fileHas.length ? `Now using ${fileHas.join(' and ')} from the configuration file. Saving here replaces them.` : '';
+  kids.push(h('div', { class: 'pos-actions' },
+    h('button', { class: 'btn primary', type: 'button', id: 'pos-save', disabled: F.busy ? true : null, onclick: savePosition }, F.busy ? 'Saving…' : 'Save and use now'),
+    st.chosenInApp && fileHas.length ? h('button', { class: 'btn', type: 'button', onclick: resetPosition }, 'Use the configuration file instead') : null,
+    F.error ? h('p', { class: 'error-text', role: 'alert' }, F.error) : null,
+    where ? h('p', { class: 'muted' }, where) : null));
+
+  F.body.replaceChildren(...kids);
+  if (focusId) {
+    const el = document.getElementById(focusId);
+    if (el) el.focus();
+  }
+}
+
+// Look again for serial ports and this computer's addresses (after
+// plugging in a GPS or joining a hotspot), keeping the draft.
+async function refreshPosEnv() {
+  try {
+    const st = await Engine.call('position.settings', {});
+    Object.assign(S.posSettings, { here: st.here, serialPorts: st.serialPorts, radioPaths: st.radioPaths });
+  } catch (e) {
+    if (PosForm) PosForm.error = e.message;
+  }
+  if (PosForm) drawPosForm();
+}
+
+async function savePosition() {
+  const F = PosForm;
+  const out = posFromDraft(F.D, S.posSettings.ports || []);
+  if (out.error) {
+    F.error = out.error;
+    drawPosForm();
+    return;
+  }
+  F.busy = true;
+  drawPosForm();
+  try {
+    const st = await Engine.call('position.configure', { gps: out.gps, position: out.position });
+    S.posSettings = st;
+    PosForm = null;
+    S.posNote = '';
+    S.posSaved = Date.now();
+  } catch (e) {
+    F.busy = false;
+    F.error = e.message;
+    drawPosForm();
+    return;
+  }
+  render();
+}
+
+async function resetPosition() {
+  if (!window.confirm('Go back to [gps] and [position] in the configuration file? The settings saved in the app are removed.')) return;
+  try {
+    S.posSettings = await Engine.call('position.reset', {});
+    PosForm = null;
+  } catch (e) {
+    PosForm.error = e.message;
+    drawPosForm();
+    return;
+  }
+  render();
+}
+
+// ---------------------------------------------------------------- map
+// Positions heard, on a map that works with no internet. Streets come from
+// offline maps downloaded in the desktop app (OpenStreetMap data, from the
+// Protomaps daily build) and are drawn here from their vector tiles. Over
+// them: grid squares, range rings, stations, distance and bearing.
+
+const EARTH_M = 40075016.686; // circumference at the equator
+const MAP_MIN_K = 256; // whole world in 256 px
+const MAP_MAX_K = 256 * 2 ** 19;
+const MAP_MAX_TILES = 250000; // the shell refuses larger downloads too
+
+const M = {
+  root: null, svg: null, canvas: null, hint: null, list: null, wrap: null, dlBox: null, dlBtn: null,
+  cx: 0.5, cy: 0.42, k: 0, // view centre (world units 0..1) and px per world unit
+  fitted: false, selected: null, drag: null,
+  // Miles where they are the custom, otherwise km; kept per computer.
+  units: (() => {
+    try {
+      const u = localStorage.getItem('aether.mapUnits');
+      if (u === 'mi' || u === 'km') return u;
+    } catch { /* not kept */ }
+    return /^en-(US|GB|LR|MM)$/.test(navigator.language || '') ? 'mi' : 'km';
+  })(),
+};
+const KM_PER = { km: 1, mi: 1.609344 };
+
+const mercX = (lon) => (lon + 180) / 360;
+const mercY = (lat) => {
+  const r = (Math.max(Math.min(lat, 85.05), -85.05) * Math.PI) / 180;
+  return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2;
+};
+const unmercX = (x) => x * 360 - 180;
+const unmercY = (y) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI;
+
+// Great-circle distance (km) and initial bearing (degrees).
+function distKm(a, b) {
+  const r = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * r;
+  const dLon = (b.lon - a.lon) * r;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(x)));
+}
+function bearingDeg(a, b) {
+  const r = Math.PI / 180;
+  const y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
+  const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
+  return ((Math.atan2(y, x) / r) + 360) % 360;
+}
+// A distance in the map's units (the other in its tooltip).
+function fmtUnits(km, units = M.units) {
+  const v = km / KM_PER[units];
+  return `${v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString()} ${units}`;
+}
+const fmtMB = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e7 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e6).toFixed(1)} MB`);
+
+// ---- offline map tiles
+
+// A Mapbox Vector Tile (protocol buffers): layers of features, geometry in
+// tile units (0..extent) as rings of x, y pairs.
+function mvtDecode(b) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const td = new TextDecoder();
+  let p = 0;
+  const varint = () => {
+    let v = 0;
+    let s = 1;
+    let c;
+    do {
+      c = b[p++];
+      v += (c & 0x7f) * s;
+      s *= 128;
+    } while (c & 0x80 && p < b.length);
+    return v;
+  };
+  const skip = (t) => {
+    if (t === 0) varint();
+    else if (t === 1) p += 8;
+    else if (t === 2) p += varint();
+    else if (t === 5) p += 4;
+    else throw new Error('not a vector tile');
+  };
+  const text = () => {
+    const n = varint();
+    p += n;
+    return td.decode(b.subarray(p - n, p));
+  };
+  const zz = (v) => (v % 2 ? -(v + 1) / 2 : v / 2);
+  const geometry = (end) => {
+    const rings = [];
+    let ring = null;
+    let x = 0;
+    let y = 0;
+    while (p < end) {
+      const ci = varint();
+      const cmd = ci & 7;
+      const n = Math.floor(ci / 8);
+      if (cmd === 1 || cmd === 2) {
+        for (let i = 0; i < n; i++) {
+          x += zz(varint());
+          y += zz(varint());
+          if (cmd === 1 || !ring) {
+            ring = [x, y];
+            rings.push(ring);
+          } else ring.push(x, y);
+        }
+      }
+    }
+    return rings;
+  };
+  const layers = [];
+  while (p < b.length) {
+    const tag = varint();
+    if (tag >> 3 !== 3 || (tag & 7) !== 2) {
+      skip(tag & 7);
+      continue;
+    }
+    const end = varint() + p;
+    const L = { name: '', extent: 4096, keys: [], values: [], spans: [] };
+    while (p < end) {
+      const t = varint();
+      const f = t >> 3;
+      if (f === 1) L.name = text();
+      else if (f === 2) {
+        const n = varint();
+        L.spans.push([p, p + n]);
+        p += n;
+      } else if (f === 3) L.keys.push(text());
+      else if (f === 4) {
+        const vend = varint() + p;
+        let v = null;
+        while (p < vend) {
+          const vt = varint();
+          const vf = vt >> 3;
+          if (vf === 1) v = text();
+          else if (vf === 2) { v = dv.getFloat32(p, true); p += 4; }
+          else if (vf === 3) { v = dv.getFloat64(p, true); p += 8; }
+          else if (vf === 4 || vf === 5) v = varint();
+          else if (vf === 6) v = zz(varint());
+          else if (vf === 7) v = varint() !== 0;
+          else skip(vt & 7);
+        }
+        L.values.push(v);
+      } else if (f === 5) L.extent = varint();
+      else skip(t & 7);
+    }
+    L.features = L.spans.map(([s, e]) => {
+      p = s;
+      const ft = { type: 0, props: {}, rings: [] };
+      while (p < e) {
+        const t = varint();
+        const f = t >> 3;
+        if (f === 2) {
+          const tend = varint() + p;
+          while (p < tend) {
+            const k = varint();
+            ft.props[L.keys[k]] = L.values[varint()];
+          }
+        } else if (f === 3) ft.type = varint();
+        else if (f === 4) ft.rings = geometry(varint() + p);
+        else skip(t & 7);
+      }
+      return ft;
+    });
+    p = end;
+    layers.push(L);
+  }
+  return layers;
+}
+
+// Colours: a dark map, quiet enough for the stations to stand out.
+const MAP_COL = {
+  nomap: '#161512', water: '#1c2830', land: '#22211d',
+  'lc-urban': '#262521', 'lc-farm': '#24251e', 'lc-grass': '#242a1f', 'lc-forest': '#212b1f', 'lc-sand': '#2b2822', 'lc-ice': '#33363a',
+  'lu-built': '#292722', 'lu-civic': '#2d2826', 'lu-paved': '#2c2a25', 'lu-green': '#243021',
+  building: '#312f29',
+};
+const FILL_ORDER = ['land', 'lc-urban', 'lc-farm', 'lc-grass', 'lc-forest', 'lc-sand', 'lc-ice',
+  'lu-built', 'lu-civic', 'lu-paved', 'lu-green', 'water', 'building'];
+// Lines: colour, width in px at zoom stops (geometric between), shown
+// from zoom `min`; `casing` draws a dark edge first.
+const MAP_LINES = {
+  stream: { color: '#2b3e4b', w: [[12, 0.5], [18, 2]], min: 12 },
+  river: { color: '#2b3e4b', w: [[8, 0.8], [14, 2], [18, 6]], min: 8 },
+  'bd-country': { color: '#7a7064', w: [[2, 0.8], [10, 1.6]], dash: [6, 3], min: 0 },
+  'bd-region': { color: '#5a534a', w: [[4, 0.6], [10, 1.2]], dash: [4, 3], min: 4 },
+  'rd-rail': { color: '#55514a', w: [[10, 0.6], [18, 2]], dash: [5, 3], min: 10 },
+  'rd-path': { color: '#47443d', w: [[14.5, 0.6], [18, 1.5]], dash: [3, 2], min: 14.5 },
+  'rd-service': { color: '#3b3833', w: [[14, 0.6], [18, 4]], min: 14 },
+  'rd-minor': { color: '#45423b', w: [[12, 0.5], [14, 1.2], [16, 3.5], [18, 8]], min: 12 },
+  'rd-major': { color: '#5d584e', casing: '#1a1916', w: [[7, 0.5], [12, 1.3], [14, 2.4], [18, 11]], min: 7 },
+  'rd-highway': { color: '#7b715f', casing: '#1a1916', w: [[5, 0.7], [10, 1.6], [14, 3.2], [18, 13]], min: 0 },
+};
+const LINE_ORDER = ['stream', 'river', 'bd-region', 'bd-country', 'rd-rail', 'rd-path', 'rd-service', 'rd-minor', 'rd-major', 'rd-highway'];
+const GREEN = new Set(['park', 'grass', 'garden', 'golf_course', 'nature_reserve', 'forest', 'wood', 'cemetery', 'recreation_ground',
+  'playground', 'dog_park', 'pitch', 'village_green', 'allotments', 'meadow', 'national_park', 'protected_area', 'scrub', 'grassland', 'orchard', 'farmland']);
+const BUILT = new Set(['commercial', 'industrial', 'retail', 'railway', 'military', 'brownfield', 'landfill', 'construction', 'quarry']);
+const CIVIC = new Set(['hospital', 'school', 'university', 'college', 'kindergarten', 'zoo', 'aerodrome', 'theme_park']);
+const PAVED = new Set(['pedestrian', 'platform', 'runway', 'taxiway', 'apron', 'parking']);
+const LANDCOVER = { urban_area: 'lc-urban', farmland: 'lc-farm', grassland: 'lc-grass', scrub: 'lc-grass', forest: 'lc-forest', barren: 'lc-sand', glacier: 'lc-ice' };
+
+function mapStyleOf(layer, f) {
+  const kind = f.props.kind;
+  switch (layer) {
+    case 'earth': return f.type === 3 ? 'land' : null;
+    case 'landcover': return LANDCOVER[kind] || null;
+    case 'landuse':
+      if (GREEN.has(kind)) return 'lu-green';
+      if (BUILT.has(kind)) return 'lu-built';
+      if (CIVIC.has(kind)) return 'lu-civic';
+      if (PAVED.has(kind)) return 'lu-paved';
+      if (kind === 'beach' || kind === 'sand') return 'lc-sand';
+      return null;
+    case 'water':
+      if (f.type === 3) return 'water';
+      return f.type === 2 ? (kind === 'river' ? 'river' : 'stream') : null;
+    case 'buildings': return f.type === 3 ? 'building' : null;
+    case 'boundaries': return kind === 'country' ? 'bd-country' : kind === 'region' ? 'bd-region' : null;
+    case 'roads':
+      if (f.type !== 2) return null;
+      if (kind === 'highway') return 'rd-highway';
+      if (kind === 'major_road') return 'rd-major';
+      if (kind === 'minor_road') return 'rd-minor';
+      if (kind === 'path') return 'rd-path';
+      if (kind === 'rail') return 'rd-rail';
+      if (kind === 'other') return 'rd-service';
+      return null;
+    default: return null;
+  }
+}
+
+// A decoded tile, ready to draw: one Path2D per style, and place names.
+function mapTile(bytes) {
+  const t = { extent: 4096, paths: new Map(), labels: [] };
+  for (const L of mvtDecode(bytes)) {
+    t.extent = L.extent;
+    if (L.name === 'places') {
+      for (const f of L.features) {
+        const name = f.props['name:en'] || f.props.name;
+        if (f.type !== 1 || !name || !f.rings.length) continue;
+        const [x, y] = f.rings[0];
+        if (x < 0 || y < 0 || x >= L.extent || y >= L.extent) continue; // in a neighbour's buffer
+        t.labels.push({ name, kind: f.props.kind, min: Number(f.props.min_zoom) || 0, x, y });
+      }
+      continue;
+    }
+    for (const f of L.features) {
+      const st = mapStyleOf(L.name, f);
+      if (!st) continue;
+      let path = t.paths.get(st);
+      if (!path) t.paths.set(st, (path = new Path2D()));
+      for (const r of f.rings) {
+        path.moveTo(r[0], r[1]);
+        for (let i = 2; i < r.length; i += 2) path.lineTo(r[i], r[i + 1]);
+        if (f.type === 3) path.closePath();
+      }
+    }
+  }
+  t.labels.sort((a, b) => a.min - b.min);
+  return t;
+}
+
+// Tiles asked for (z/x/y: state, and the tile drawn for it) and the tiles
+// the shell sent (a lower zoom when no map has that one).
+const Base = { req: new Map(), src: new Map(), queue: [], inflight: 0, maps: null, folder: '', raf: 0, topLabel: '' };
+const tauriCore = () => window.__TAURI__ && window.__TAURI__.core;
+
+function baseReset() {
+  Base.req.clear();
+  Base.src.clear();
+  Base.queue = [];
+}
+
+function baseRedraw() {
+  if (!Base.raf) Base.raf = requestAnimationFrame(() => { Base.raf = 0; drawMap(); });
+}
+
+function basePump() {
+  const t = tauriCore();
+  if (!t) return;
+  while (Base.inflight < 6 && Base.queue.length) {
+    const key = Base.queue.pop(); // the newest view first
+    const r = Base.req.get(key);
+    if (!r || r.state !== 'queued') continue;
+    r.state = 'loading';
+    const [z, x, y] = key.split('/').map(Number);
+    Base.inflight++;
+    t.invoke('map_tile', { z, x, y })
+      .then((buf) => {
+        const b = new Uint8Array(buf);
+        if (!b.length) {
+          Base.req.set(key, { state: 'none' });
+          return;
+        }
+        const dz = b[0];
+        const src = `${z - dz}/${x >> dz}/${y >> dz}`;
+        if (!Base.src.has(src)) Base.src.set(src, mapTile(b.subarray(1)));
+        Base.req.set(key, { state: 'ready', src });
+      })
+      .catch(() => Base.req.set(key, { state: 'none' }))
+      .finally(() => {
+        Base.inflight--;
+        // Keep memory bounded: forget the oldest tiles.
+        if (Base.src.size > 400) {
+          const drop = [...Base.src.keys()].slice(0, 100);
+          for (const k of drop) Base.src.delete(k);
+          for (const [k, r] of Base.req) if (r.state === 'ready' && !Base.src.has(r.src)) Base.req.delete(k);
+        }
+        basePump();
+        baseRedraw();
+      });
+  }
+}
+
+// The tile drawn for z/x/y now: its own, or a loaded one of lower zoom.
+function baseTileFor(z, x, y) {
+  for (let d = 0; d <= z; d++) {
+    const r = Base.req.get(`${z - d}/${x >> d}/${y >> d}`);
+    if (r && r.state === 'ready' && Base.src.has(r.src)) return r.src;
+    if (r && r.state === 'none') return null;
+  }
+  return null;
+}
+
+function lineWidth(spec, zd) {
+  const st = spec.w;
+  if (zd <= st[0][0]) return st[0][1];
+  for (let i = 1; i < st.length; i++) {
+    const [z0, w0] = st[i - 1];
+    const [z1, w1] = st[i];
+    if (zd <= z1) return w0 * (w1 / w0) ** ((zd - z0) / (z1 - z0));
+  }
+  return st[st.length - 1][1];
+}
+
+function drawBase(w, hgt) {
+  const c = M.canvas;
+  if (!c) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hgt * dpr)) {
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(hgt * dpr);
+    c.style.width = `${w}px`;
+    c.style.height = `${hgt}px`;
+  }
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = MAP_COL.nomap;
+  ctx.fillRect(0, 0, w, hgt);
+  Base.topLabel = '';
+  if (!tauriCore() || !Base.maps || !Base.maps.length) return;
+
+  const zd = Math.log2(M.k / 256);
+  const z = Math.max(0, Math.min(15, Math.round(zd)));
+  const n = 2 ** z;
+  const tx0 = Math.floor((M.cx - w / 2 / M.k) * n);
+  const tx1 = Math.floor((M.cx + w / 2 / M.k) * n);
+  const ty0 = Math.max(0, Math.floor((M.cy - hgt / 2 / M.k) * n));
+  const ty1 = Math.min(n - 1, Math.floor((M.cy + hgt / 2 / M.k) * n));
+  const visible = new Set();
+  const items = new Map();
+  for (let tx = tx0; tx <= tx1; tx++) {
+    for (let ty = ty0; ty <= ty1; ty++) {
+      const wx = ((tx % n) + n) % n;
+      const key = `${z}/${wx}/${ty}`;
+      visible.add(key);
+      if (!Base.req.has(key)) {
+        Base.req.set(key, { state: 'queued' });
+        Base.queue.push(key);
+      }
+      const src = baseTileFor(z, wx, ty);
+      if (!src) continue;
+      const sz = Number(src.split('/')[0]);
+      const d = z - sz;
+      const sxu = Math.floor(tx / 2 ** d); // unwrapped, for its place on screen
+      const sy = ty >> d;
+      items.set(`${sz}/${sxu}/${sy}`, { sz, sxu, sy, t: Base.src.get(src) });
+    }
+  }
+  // Tiles no longer on screen are not fetched.
+  Base.queue = Base.queue.filter((k) => {
+    if (visible.has(k)) return true;
+    Base.req.delete(k);
+    return false;
+  });
+  basePump();
+
+  const sx = (x) => (x - M.cx) * M.k + w / 2;
+  const sy = (y) => (y - M.cy) * M.k + hgt / 2;
+  const list = [...items.values()].sort((a, b) => a.sz - b.sz);
+  const labels = [];
+  for (const it of list) {
+    const size = M.k / 2 ** it.sz;
+    const ox = sx(it.sxu / 2 ** it.sz);
+    const oy = sy(it.sy / 2 ** it.sz);
+    const t = it.t;
+    const s = size / t.extent;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, size, size);
+    ctx.clip();
+    ctx.fillStyle = MAP_COL.water;
+    ctx.fillRect(ox, oy, size, size);
+    ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * ox, dpr * oy);
+    for (const k of FILL_ORDER) {
+      const p = t.paths.get(k);
+      if (!p || (k === 'building' && zd < 14)) continue;
+      ctx.fillStyle = MAP_COL[k];
+      ctx.fill(p);
+    }
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const casing of [true, false]) {
+      for (const k of LINE_ORDER) {
+        const spec = MAP_LINES[k];
+        const p = t.paths.get(k);
+        if (!p || zd < spec.min || (casing && (!spec.casing || zd < 11))) continue;
+        const px = lineWidth(spec, zd) + (casing ? 1.5 : 0);
+        ctx.strokeStyle = casing ? spec.casing : spec.color;
+        ctx.lineWidth = px / s;
+        ctx.setLineDash(spec.dash && !casing ? spec.dash.map((v) => v / s) : []);
+        ctx.stroke(p);
+      }
+    }
+    ctx.restore();
+    for (const l of t.labels) {
+      if (zd + 0.5 < l.min) continue;
+      labels.push({ ...l, x: ox + l.x * s, y: oy + l.y * s });
+    }
+  }
+
+  // Place names, larger places first, none overlapping.
+  labels.sort((a, b) => a.min - b.min);
+  const taken = [];
+  const seen = new Set();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  for (const l of labels) {
+    if (seen.has(l.name)) continue;
+    const big = l.kind === 'country' || (l.kind === 'locality' && l.min <= 7);
+    const minor = l.kind === 'neighbourhood' || l.kind === 'macrohood' || l.kind === 'region';
+    ctx.font = `${minor ? 'italic 400 11px' : big ? '600 13px' : '500 12px'} "IBM Plex Sans", sans-serif`;
+    const tw = ctx.measureText(l.name).width;
+    const box = [l.x - tw / 2 - 4, l.y - 9, l.x + tw / 2 + 4, l.y + 9];
+    if (box[0] < 0 || box[1] < 0 || box[2] > w || box[3] > hgt) continue;
+    if (taken.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+    taken.push(box);
+    seen.add(l.name);
+    if (!Base.topLabel && !minor) Base.topLabel = l.name;
+    ctx.strokeStyle = MAP_COL.nomap;
+    ctx.lineWidth = 3;
+    ctx.strokeText(l.name, l.x, l.y);
+    ctx.fillStyle = minor ? '#99938a' : big ? '#e7e2d7' : '#c9c3b6';
+    ctx.fillText(l.name, l.x, l.y);
+  }
+}
+
+// ---- offline maps: list, download, delete
+
+const MAP_DETAIL = [
+  [10, 'Highways and towns', 'Highways and towns'],
+  [12, 'Main roads', 'Main roads'],
+  [14, 'Every street and building', 'Every street'],
+  [15, 'Most detail (about twice the size)', 'Most detail'],
+];
+const detailName = (z) => (MAP_DETAIL.find(([v]) => v === z) || [z, '', `Zoom ${z}`])[2];
+const Dl = { open: false, name: '', zoom: 14, plan: null, planView: '', checking: false, busy: false, progress: null, error: '', note: '', listening: false };
+
+async function loadMaps() {
+  const t = tauriCore();
+  if (!t) return;
+  try {
+    const r = await t.invoke('maps_list');
+    Base.maps = r.maps;
+    Base.folder = r.folder;
+  } catch (e) {
+    Base.maps = [];
+    Dl.error = String(e);
+  }
+  if (!Dl.listening && window.__TAURI__.event) {
+    Dl.listening = true;
+    window.__TAURI__.event.listen('maps-progress', (e) => {
+      Dl.progress = e.payload;
+      dlProgressShow();
+    });
+  }
+  drawMapDl();
+  drawMap();
+}
+
+// The area on screen, in degrees.
+function screenArea() {
+  const { w, h: hgt } = mapSize();
+  const lon = (v) => Math.max(-180, Math.min(180, v));
+  return {
+    west: lon(unmercX(M.cx - w / 2 / M.k)),
+    east: lon(unmercX(M.cx + w / 2 / M.k)),
+    north: unmercY(Math.max(0, M.cy - hgt / 2 / M.k)),
+    south: unmercY(Math.min(1, M.cy + hgt / 2 / M.k)),
+  };
+}
+
+function areaTiles(a, zmax) {
+  let total = 0;
+  for (let z = 0; z <= zmax; z++) {
+    const n = 2 ** z;
+    const c = (v) => Math.min(n - 1, Math.max(0, Math.floor(v * n)));
+    total += (c(mercX(a.east)) - c(mercX(a.west)) + 1) * (c(mercY(a.south)) - c(mercY(a.north)) + 1);
+  }
+  return total;
+}
+
+const viewSig = () => {
+  const { w, h: hgt } = mapSize();
+  return `${M.cx.toFixed(7)},${M.cy.toFixed(7)},${M.k.toFixed(1)},${w},${hgt}`;
+};
+
+const inMap = (m, lat, lon) => lon >= m.bounds[0] && lon <= m.bounds[2] && lat >= m.bounds[1] && lat <= m.bounds[3];
+
+async function dlCheck() {
+  const t = tauriCore();
+  Dl.error = '';
+  Dl.note = '';
+  Dl.plan = null;
+  const area = { ...screenArea(), maxZoom: Dl.zoom };
+  const n = areaTiles(area, Dl.zoom);
+  if (n > MAP_MAX_TILES) {
+    Dl.error = `The area on screen needs ${n.toLocaleString()} map tiles at this detail; the most is ${MAP_MAX_TILES.toLocaleString()}. Zoom in, or choose less detail.`;
+    drawMapDl();
+    return;
+  }
+  Dl.checking = true;
+  drawMapDl();
+  try {
+    Dl.plan = { ...(await t.invoke('maps_plan', { area })), area };
+    Dl.planView = viewSig();
+  } catch (e) {
+    Dl.error = String(e);
+  }
+  Dl.checking = false;
+  drawMapDl();
+}
+
+async function dlStart() {
+  const t = tauriCore();
+  const plan = Dl.plan;
+  if (!t || !plan) return;
+  const name = Dl.name.trim() || Base.topLabel || gridSquare(unmercY(M.cy), unmercX(M.cx)).slice(0, 4);
+  Dl.busy = true;
+  Dl.error = '';
+  Dl.note = '';
+  Dl.progress = { done: 0, total: plan.bytes };
+  drawMapDl();
+  try {
+    const m = await t.invoke('maps_download', { name, area: plan.area });
+    Dl.note = `Downloaded ${m.name} (${fmtMB(m.bytes)}). It works with no internet.`;
+    Dl.plan = null;
+    Dl.name = '';
+  } catch (e) {
+    Dl.error = String(e) === 'cancelled' ? 'Download cancelled.' : String(e);
+  }
+  Dl.busy = false;
+  Dl.progress = null;
+  baseReset();
+  await loadMaps();
+}
+
+async function dlDelete(m) {
+  if (!confirm(`Delete the offline map ${m.name} (${fmtMB(m.bytes)})?`)) return;
+  try {
+    await tauriCore().invoke('maps_delete', { file: m.file });
+    Dl.note = `Deleted ${m.name}.`;
+  } catch (e) {
+    Dl.error = String(e);
+  }
+  baseReset();
+  await loadMaps();
+}
+
+function dlShow(m) {
+  const { w, h: hgt } = mapSize();
+  const [west, south, east, north] = m.bounds;
+  M.cx = (mercX(west) + mercX(east)) / 2;
+  M.cy = (mercY(north) + mercY(south)) / 2;
+  const span = Math.max(mercX(east) - mercX(west), (mercY(south) - mercY(north)) * (w / hgt));
+  M.k = Math.min(Math.max((w - 40) / span, MAP_MIN_K), MAP_MAX_K);
+  M.fitted = true;
+  drawMap();
+}
+
+function dlProgressShow() {
+  const bar = M.dlBox && M.dlBox.querySelector('progress');
+  const txt = M.dlBox && M.dlBox.querySelector('.dl-count');
+  if (!bar || !Dl.progress) return;
+  bar.max = Dl.progress.total || 1;
+  bar.value = Dl.progress.done;
+  txt.textContent = `${fmtMB(Dl.progress.done)} of ${fmtMB(Dl.progress.total)}`;
+}
+
+function drawMapDl() {
+  if (!M.dlBox) return;
+  M.dlBox.hidden = !Dl.open;
+  if (M.dlBtn) M.dlBtn.setAttribute('aria-pressed', String(Dl.open));
+  if (!Dl.open) return;
+  const t = tauriCore();
+  const attr = h('p', { class: 'muted dl-attr' }, 'Map data © ',
+    h('a', { href: 'https://www.openstreetmap.org/copyright', onclick: (e) => { e.preventDefault(); openLink('https://www.openstreetmap.org/copyright'); } }, 'OpenStreetMap contributors'),
+    ', from the ', h('a', { href: 'https://protomaps.com', onclick: (e) => { e.preventDefault(); openLink('https://protomaps.com'); } }, 'Protomaps'), ' daily build.');
+  const head = h('div', { class: 'dl-head' }, h('h2', {}, 'Offline maps'),
+    h('button', { class: 'btn quiet', type: 'button', title: 'Close offline maps', 'aria-label': 'Close offline maps', onclick: () => { Dl.open = false; drawMapDl(); drawMap(); } }, '✕'));
+  if (!t) {
+    M.dlBox.replaceChildren(head, h('p', {}, 'Offline maps are downloaded and shown by the desktop app. This browser window shows grid squares and stations only.'), attr);
+    return;
+  }
+  const maps = Base.maps || [];
+  const list = maps.length
+    ? h('ul', { class: 'dl-maps' }, ...maps.map((m) => h('li', {},
+      h('div', { class: 'dl-name' }, m.name),
+      h('div', { class: 'muted' }, `${detailName(m.maxZoom)}, ${fmtMB(m.bytes)}${m.created ? `, ${new Date(m.created * 1000).toLocaleDateString()}` : ''}`),
+      h('div', { class: 'dl-acts' },
+        h('button', { class: 'btn', type: 'button', onclick: () => dlShow(m) }, 'Show'),
+        h('button', { class: 'btn', type: 'button', disabled: Dl.busy ? true : null, onclick: () => dlDelete(m) }, 'Delete')))))
+    : h('p', { class: 'muted' }, 'No offline maps yet. Move the map to the area you want, then download it below.');
+
+  const plan = Dl.plan;
+  const form = h('div', { class: 'dl-form' },
+    h('h3', {}, 'Download the area on screen'),
+    h('label', { class: 'dl-row' }, h('span', {}, 'Name'),
+      h('input', { class: 'field', type: 'text', maxlength: 60, value: Dl.name, placeholder: Base.topLabel || 'Name of this area', disabled: Dl.busy ? true : null,
+        oninput: (e) => { Dl.name = e.target.value; } })),
+    h('label', { class: 'dl-row' }, h('span', {}, 'Detail'),
+      h('select', { class: 'field', disabled: Dl.busy ? true : null, onchange: (e) => { Dl.zoom = Number(e.target.value); Dl.plan = null; drawMapDl(); } },
+        ...MAP_DETAIL.map(([z, l]) => h('option', { value: z, selected: Dl.zoom === z ? true : null }, l)))),
+    Dl.busy
+      ? h('div', { class: 'dl-progress' }, h('progress', { max: 1, value: 0 }), h('span', { class: 'dl-count muted' }, 'Starting…'),
+        h('button', { class: 'btn', type: 'button', onclick: () => tauriCore().invoke('maps_cancel') }, 'Cancel'))
+      : plan
+        ? h('div', { class: 'dl-plan' },
+          plan.tooLarge
+            ? h('p', { class: 'error-text' }, `This area is ${fmtMB(plan.bytes)} at this detail, more than the 4 GB limit. Zoom in, or choose less detail.`)
+            : h('p', {}, `About ${fmtMB(plan.bytes)}. The download needs internet; the map then works without it.`),
+          h('div', { class: 'dl-acts' },
+            plan.tooLarge ? null : h('button', { class: 'btn primary', type: 'button', onclick: dlStart }, 'Download'),
+            h('button', { class: 'btn', type: 'button', onclick: () => { Dl.plan = null; drawMapDl(); } }, 'Change')))
+        : h('div', { class: 'dl-acts' },
+          h('button', { class: 'btn', type: 'button', disabled: Dl.checking ? true : null, onclick: dlCheck }, Dl.checking ? 'Checking the size…' : 'Check size')),
+    Dl.error ? h('p', { class: 'error-text', role: 'alert' }, Dl.error) : null,
+    Dl.note ? h('p', { class: 'ok-text', role: 'status' }, Dl.note) : null);
+  M.dlBox.replaceChildren(head, list, form, attr);
+  dlProgressShow();
+}
+
+// What the map says when it has no streets to show.
+function drawMapHint() {
+  if (!M.hint) return;
+  const t = tauriCore();
+  const zd = Math.log2(M.k / 256);
+  const open = () => { Dl.open = true; drawMapDl(); drawMap(); };
+  let msg = null;
+  if (!t) msg = ['Street maps show in the desktop app.'];
+  else if (Base.maps && !Base.maps.length) msg = ['No offline map yet.', Dl.open ? null : h('button', { class: 'btn', type: 'button', onclick: open }, 'Download a map')];
+  else if (Base.maps && zd >= 8 && !Base.maps.some((m) => inMap(m, unmercY(M.cy), unmercX(M.cx)))) {
+    msg = ['No detailed offline map here.', Dl.open ? null : h('button', { class: 'btn', type: 'button', onclick: open }, 'Download this area')];
+  }
+  M.hint.hidden = !msg;
+  if (msg) M.hint.replaceChildren(...msg.filter(Boolean).map((m) => (typeof m === 'string' ? h('span', {}, m) : m)));
+}
+
+// ---- stations, grid and rings
+
+// This station's position now, and every other station's latest.
+function mapPoints() {
+  const live = gpsFresh();
+  const own = live ? S.gps.fix : (S.ownPosition || (S.gps && S.gps.fix) || null);
+  const others = [...S.positions.values()].filter((p) => p.callsign !== S.me && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+  return { own: own ? { lat: own.lat, lon: own.lon, live } : null, others };
+}
+
+function mapFit(w, hgt) {
+  const { own, others } = mapPoints();
+  const pts = [...(own ? [own] : []), ...others];
+  if (!pts.length) {
+    M.cx = 0.5; M.cy = 0.42; M.k = Math.max(MAP_MIN_K, w);
+    return;
+  }
+  const xs = pts.map((p) => mercX(p.lon));
+  const ys = pts.map((p) => mercY(p.lat));
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  M.cx = (x0 + x1) / 2;
+  M.cy = (y0 + y1) / 2;
+  // At least about 20 km across, so one station isn't shown at street level.
+  const minSpan = 20000 / (EARTH_M * Math.cos((unmercY(M.cy) * Math.PI) / 180));
+  const span = Math.max(x1 - x0, (y1 - y0) * (w / hgt), minSpan);
+  M.k = Math.min(Math.max((w - 120) / span, MAP_MIN_K), MAP_MAX_K);
+  M.fitted = true;
+}
+
+function mapZoom(f, px, py) {
+  const { w, h: hgt } = mapSize();
+  const ox = px == null ? w / 2 : px;
+  const oy = py == null ? hgt / 2 : py;
+  const wx = M.cx + (ox - w / 2) / M.k;
+  const wy = M.cy + (oy - hgt / 2) / M.k;
+  const k = Math.min(Math.max(M.k * f, MAP_MIN_K), MAP_MAX_K);
+  M.cx = wx - (ox - w / 2) / k;
+  M.cy = wy - (oy - hgt / 2) / k;
+  M.k = k;
+  drawMap();
+}
+
+function mapSize() {
+  const r = M.wrap ? M.wrap.getBoundingClientRect() : { width: 600, height: 400 };
+  return { w: Math.max(200, r.width), h: Math.max(160, r.height) };
+}
+
+const svgEl = (tag, attrs = {}, ...kids) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, v);
+  for (const c of kids) if (c != null) e.append(typeof c === 'string' ? document.createTextNode(c) : c);
+  return e;
+};
+
+function drawMap() {
+  if (!M.svg) return;
+  const { w, h: hgt } = mapSize();
+  if (!M.fitted) mapFit(w, hgt);
+  const sx = (x) => (x - M.cx) * M.k + w / 2;
+  const sy = (y) => (y - M.cy) * M.k + hgt / 2;
+  const px = (p) => [sx(mercX(p.lon)), sy(mercY(p.lat))];
+  M.svg.setAttribute('viewBox', `0 0 ${w} ${hgt}`);
+  M.svg.setAttribute('width', w);
+  M.svg.setAttribute('height', hgt);
+  const g = [];
+
+  drawBase(w, hgt);
+  drawMapHint();
+  // A size checked for another view no longer applies.
+  if (Dl.plan && !Dl.busy && Dl.planView !== viewSig()) {
+    Dl.plan = null;
+    drawMapDl();
+  }
+
+  // Maidenhead grid: fields (20° x 10°), squares (2° x 1°) or subsquares
+  // (5' x 2.5'), the finest whose lines are at least 70 px apart.
+  const lonPx = M.k / 360;
+  const levels = [[20, 10, 2], [2, 1, 4], [1 / 12, 1 / 24, 6]];
+  let lv = levels[0];
+  for (const l of levels) if (l[0] * lonPx >= 70) lv = l;
+  const [dLon, dLat, chars] = lv;
+  const lonL = unmercX(M.cx - w / 2 / M.k);
+  const lonR = unmercX(M.cx + w / 2 / M.k);
+  const latT = unmercY(Math.max(0, M.cy - hgt / 2 / M.k));
+  const latB = unmercY(Math.min(1, M.cy + hgt / 2 / M.k));
+  const grid = svgEl('g', { class: 'map-grid' });
+  const lonStart = Math.floor((lonL + 180) / dLon) * dLon - 180;
+  const latStart = Math.floor((latB + 90) / dLat) * dLat - 90;
+  for (let lon = lonStart; lon <= lonR + 1e-9; lon += dLon) {
+    const x = sx(mercX(lon));
+    grid.append(svgEl('line', { x1: x, y1: 0, x2: x, y2: hgt }));
+  }
+  for (let lat = latStart; lat <= latT + 1e-9; lat += dLat) {
+    if (lat < -85 || lat > 85) continue;
+    const y = sy(mercY(lat));
+    grid.append(svgEl('line', { x1: 0, y1: y, x2: w, y2: y }));
+  }
+  const cellW = dLon * lonPx;
+  if (cellW >= 70) {
+    for (let lon = lonStart; lon <= lonR; lon += dLon) {
+      for (let lat = latStart; lat <= latT; lat += dLat) {
+        if (lat < -85 || lat + dLat > 85) continue;
+        // In the visible part of the cell, so every cell on screen is named.
+        const [l, r] = [sx(mercX(lon)), sx(mercX(lon + dLon))];
+        const [t, b] = [sy(mercY(lat + dLat)), sy(mercY(lat))];
+        const x = Math.max(l, 0) + 4;
+        const y = Math.max(t, 0) + 14;
+        if (x > r - 34 || y > b - 4 || x > w || y > hgt) continue;
+        grid.append(svgEl('text', { x, y }, gridSquare(lat + dLat / 2, lon + dLon / 2).slice(0, chars)));
+      }
+    }
+  }
+  g.push(grid);
+
+  // Downloaded areas, while the offline maps panel is open.
+  if (Dl.open && Base.maps) {
+    const areas = svgEl('g', { class: 'map-areas' });
+    for (const m of Base.maps) {
+      const [west, south, east, north] = m.bounds;
+      const [x0, y0, x1, y1] = [sx(mercX(west)), sy(mercY(north)), sx(mercX(east)), sy(mercY(south))];
+      if (x1 < 0 || x0 > w || y1 < 0 || y0 > hgt) continue;
+      areas.append(svgEl('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }),
+        svgEl('text', { x: Math.max(x0, 0) + 6, y: Math.max(y0, 0) + 16 }, m.name));
+    }
+    g.push(areas);
+  }
+
+  const { own, others } = mapPoints();
+  // Range rings around this station.
+  if (own) {
+    const [ox, oy] = px(own);
+    const pxPerKm = (1000 / (EARTH_M * Math.cos((own.lat * Math.PI) / 180))) * M.k;
+    const maxR = Math.hypot(w, hgt) / 2;
+    const rings = svgEl('g', { class: 'map-rings' });
+    for (const v of [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000]) {
+      const r = v * KM_PER[M.units] * pxPerKm;
+      if (r < 45 || r > maxR) continue;
+      rings.append(svgEl('circle', { cx: ox, cy: oy, r }),
+        svgEl('text', { x: ox + r * 0.707 + 3, y: oy - r * 0.707 - 3 }, `${v} ${M.units}`));
+    }
+    g.push(rings);
+  }
+
+  // Stations: older than an hour are faded.
+  const marks = svgEl('g', { class: 'map-marks' });
+  const now = Date.now();
+  for (const p of others) {
+    const [x, y] = px(p);
+    if (x < -60 || x > w + 60 || y < -30 || y > hgt + 30) continue;
+    const old = now - p.receivedAt > 3600e3;
+    const sel = M.selected === p.callsign;
+    const tip = [`${p.callsign}, heard ${ago(p.receivedAt)} ago`, fmtPosFine(p.lat, p.lon), gridSquare(p.lat, p.lon),
+      own ? `${fmtUnits(distKm(own, p))}, ${Math.round(bearingDeg(own, p))}° from here` : '', p.comment || ''].filter(Boolean).join('\n');
+    marks.append(svgEl('g', { class: `map-st${old ? ' old' : ''}${sel ? ' sel' : ''}`, 'data-call': p.callsign },
+      svgEl('title', {}, tip),
+      svgEl('circle', { cx: x, cy: y, r: sel ? 7 : 5 }),
+      svgEl('text', { x: x + 9, y: y + 4 }, p.callsign)));
+  }
+  if (own) {
+    const [x, y] = px(own);
+    marks.append(svgEl('g', { class: `map-own${own.live ? ' live' : ''}` },
+      svgEl('title', {}, `${S.me} (this station)\n${fmtPosFine(own.lat, own.lon)}\n${gridSquare(own.lat, own.lon)}${own.live ? '\nLive GPS' : ''}`),
+      svgEl('rect', { x: x - 6, y: y - 6, width: 12, height: 12, transform: `rotate(45 ${x} ${y})` }),
+      svgEl('text', { x: x + 10, y: y + 4 }, S.me)));
+  }
+  g.push(marks);
+
+  // Scale bar, bottom left.
+  const midLat = unmercY(M.cy);
+  const mPerPx = (EARTH_M * Math.cos((midLat * Math.PI) / 180)) / M.k;
+  const nice = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
+  const unitM = KM_PER[M.units] * 1000;
+  const len = nice.find((v) => (v * unitM) / mPerPx >= 80) || nice[nice.length - 1];
+  const bar = (len * unitM) / mPerPx;
+  g.push(svgEl('g', { class: 'map-scale' },
+    svgEl('line', { x1: 12, y1: hgt - 14, x2: 12 + bar, y2: hgt - 14 }),
+    svgEl('text', { x: 12, y: hgt - 20 }, `${len} ${M.units}`)));
+
+  M.svg.replaceChildren(...g);
+  drawMapList(own, others);
+}
+
+function drawMapList(own, others) {
+  if (!M.list) return;
+  const rows = others.map((p) => ({ p, d: own ? distKm(own, p) : null }))
+    .sort((a, b) => (a.d != null && b.d != null ? a.d - b.d : b.p.receivedAt - a.p.receivedAt));
+  const pick = (p) => {
+    M.selected = p.callsign;
+    M.cx = mercX(p.lon);
+    M.cy = mercY(p.lat);
+    drawMap();
+  };
+  M.list.replaceChildren(rows.length
+    ? h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, ...['Callsign', own ? 'Distance' : null, own ? 'Bearing' : null, 'Heard'].filter(Boolean).map((c) => h('th', { scope: 'col' }, c)))),
+      h('tbody', {}, ...rows.map(({ p, d }) => h('tr', { class: M.selected === p.callsign ? 'sel' : null },
+        h('td', {}, h('button', { class: 'linkish call', type: 'button', title: `Show ${p.callsign} on the map${p.comment ? `: ${p.comment}` : ''}`, onclick: () => pick(p) }, p.callsign)),
+        own ? h('td', { title: fmtUnits(d, M.units === 'mi' ? 'km' : 'mi') }, fmtUnits(d)) : null,
+        own ? h('td', {}, `${Math.round(bearingDeg(own, p))}° ${COMPASS[Math.round(bearingDeg(own, p) / 22.5) % 16]}`) : null,
+        h('td', {}, agoSpan(p.receivedAt))))))
+    : h('p', { class: 'muted empty-note' }, 'No positions heard yet. Stations appear here when they send their position.'));
+}
+
+function renderMap(main) {
+  if (M.root && main.contains(M.root)) {
+    drawMap();
+    return;
+  }
+  const btn = (label, title, onclick) => h('button', { class: 'btn', type: 'button', title, 'aria-label': title, onclick }, label);
+  M.canvas = h('canvas', { class: 'map-canvas', 'aria-hidden': 'true' });
+  M.svg = svgEl('svg', { class: 'map-svg', tabindex: 0, role: 'img', 'aria-label': 'Map of station positions. Drag to move, wheel or plus and minus to zoom.' });
+  M.hint = h('div', { class: 'map-hint', hidden: true });
+  M.wrap = h('div', { class: 'map-wrap' }, M.canvas, M.svg, M.hint,
+    h('div', { class: 'map-attr' }, '© ',
+      h('a', { href: 'https://www.openstreetmap.org/copyright', onclick: (e) => { e.preventDefault(); openLink('https://www.openstreetmap.org/copyright'); } }, 'OpenStreetMap'),
+      ', Protomaps'));
+  M.dlBox = h('section', { class: 'map-dl', hidden: true, 'aria-label': 'Offline maps' });
+  M.list = h('div', { class: 'map-list' });
+  M.root = h('div', { class: 'mapview' },
+    h('div', { class: 'pane-head' }, h('h1', {}, 'Map'),
+      h('span', { class: 'map-tools' },
+        (M.dlBtn = h('button', { class: 'btn', type: 'button', title: 'Download maps that work with no internet, or delete them', 'aria-pressed': 'false',
+          onclick: () => { Dl.open = !Dl.open; drawMapDl(); drawMap(); } }, 'Offline maps')),
+        h('select', { class: 'field', 'aria-label': 'Distance units', onchange: (e) => {
+          M.units = e.target.value;
+          try { localStorage.setItem('aether.mapUnits', M.units); } catch { /* not kept */ }
+          drawMap();
+        } }, ...[['mi', 'Miles'], ['km', 'Kilometres']].map(([v, l]) => h('option', { value: v, selected: M.units === v ? true : null }, l))),
+        btn('Fit', 'Show every station', () => { M.fitted = false; drawMap(); }),
+        btn('+', 'Zoom in', () => mapZoom(2)),
+        btn('−', 'Zoom out', () => mapZoom(0.5)))),
+    h('div', { class: 'map-body' }, M.wrap, h('div', { class: 'map-side' }, M.dlBox, M.list)));
+  main.replaceChildren(M.root);
+  drawMapDl();
+  if (!Base.maps) loadMaps();
+
+  M.svg.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = M.svg.getBoundingClientRect();
+    mapZoom(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  M.svg.addEventListener('pointerdown', (e) => {
+    M.drag = { x: e.clientX, y: e.clientY, cx: M.cx, cy: M.cy };
+    M.svg.setPointerCapture(e.pointerId);
+  });
+  M.svg.addEventListener('pointermove', (e) => {
+    if (!M.drag) return;
+    M.cx = M.drag.cx - (e.clientX - M.drag.x) / M.k;
+    M.cy = M.drag.cy - (e.clientY - M.drag.y) / M.k;
+    drawMap();
+  });
+  const end = () => { M.drag = null; };
+  M.svg.addEventListener('pointerup', end);
+  M.svg.addEventListener('pointercancel', end);
+  M.svg.addEventListener('dblclick', (e) => {
+    const r = M.svg.getBoundingClientRect();
+    mapZoom(2, e.clientX - r.left, e.clientY - r.top);
+  });
+  M.svg.addEventListener('keydown', (e) => {
+    const step = 60 / M.k;
+    const keys = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (keys[e.key]) {
+      M.cx += keys[e.key][0];
+      M.cy += keys[e.key][1];
+      drawMap();
+    } else if (e.key === '+' || e.key === '=') mapZoom(2);
+    else if (e.key === '-') mapZoom(0.5);
+    else if (e.key === '0') { M.fitted = false; drawMap(); } else return;
+    e.preventDefault();
+  });
+  new ResizeObserver(() => drawMap()).observe(M.wrap);
+  drawMap();
 }
 
 // ---------------------------------------------------------------- diagnostics
@@ -2487,7 +3747,8 @@ function renderSounds(main) {
 // ---------------------------------------------------------------- routing
 function route() {
   const v = (location.hash || '#chat').slice(1);
-  S.view = ['chat', 'messages', 'transfers', 'stations', 'radios', 'sounds', 'diagnostics'].includes(v) ? v : 'chat';
+  S.view = ['chat', 'messages', 'transfers', 'stations', 'position', 'map', 'radios', 'sounds', 'diagnostics'].includes(v) ? v : 'chat';
+  if (S.view === 'position') PosForm = null; // fresh from the engine's settings
   if (S.view !== 'chat') $('#main').replaceChildren();
   if (S.view === 'messages' && S.connected) loadMessages().then(render);
   render();

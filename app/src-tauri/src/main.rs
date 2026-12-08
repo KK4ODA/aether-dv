@@ -1,12 +1,15 @@
 // Aether DV desktop shell. The UI talks to the engine (aetherdv) over its
 // local API; the shell never owns serial ports itself (ADR-0001). Its
-// native jobs: find (or start) the engine, and update the app.
+// native jobs: find (or start) the engine, update the app, and download
+// and serve offline maps (maps.rs).
 //
 // Updates: checked on request (the UI also checks once at start-up),
 // installed only when the operator clicks Install. Every package is
 // verified against the public key built into the app, and the signature
 // must carry the version the update feed announces (no downgrades).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod maps;
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -489,6 +492,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .manage(Shell::default())
+        .manage(maps::Maps::default())
         .setup(|_app| {
             #[cfg(feature = "selftest")]
             selftest(_app.handle().clone());
@@ -504,7 +508,13 @@ fn main() {
             open_folder,
             app_info,
             update_check,
-            update_install
+            update_install,
+            maps::maps_list,
+            maps::maps_plan,
+            maps::maps_download,
+            maps::maps_cancel,
+            maps::maps_delete,
+            maps::map_tile
         ])
         .build(tauri::generate_context!())
         .expect("error while building Aether DV")
