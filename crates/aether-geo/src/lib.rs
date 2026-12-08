@@ -543,6 +543,9 @@ impl Scanner {
             return Some(None);
         }
         // One or two `$G…*hh` sentences, then a station line of 8 + 1 + 20.
+        // Damaged bytes arrive as U+FFFD (3 bytes), so an offset can land
+        // inside a character: every slice is checked, and such a position
+        // is not a sentence.
         let mut i = 0;
         for _ in 0..2 {
             if !b[i..].starts_with("$G") {
@@ -553,6 +556,9 @@ impl Scanner {
                 return None;
             }
             i = star + 3;
+            if !b.is_char_boundary(i) {
+                return Some(None);
+            }
             while b[i..].starts_with(['\r', '\n']) {
                 i += 1;
             }
@@ -566,7 +572,10 @@ impl Scanner {
             return Some(None);
         }
         let end = i + need;
-        let s = b[..end].to_string();
+        let Some(s) = b.get(..end) else {
+            return Some(None);
+        };
+        let s = s.to_string();
         self.buf.drain(..end);
         Some(Some(s))
     }
@@ -714,6 +723,46 @@ mod tests {
             sc.feed(&[b'$'; 100]);
         }
         assert!(sc.buf.len() <= Scanner::MAX);
+    }
+
+    #[test]
+    fn scanner_survives_damaged_bytes() {
+        // The 0.3.17 crash: a damaged byte right after `*hh` became U+FFFD
+        // and the next slice started inside it.
+        let mut sc = Scanner::default();
+        sc.feed(b"$GPGGA,1*5\xFF\xFE");
+        sc.feed(b"$GPGGA,1*55\r\nK7HIO  \xFF,GPS Info            \r");
+        sc.feed(b"$GPGGA,1*55\r\nK7HIO   ,GPS Info          \xFF\xFF\r");
+        // Random streams built from sentence pieces and bad bytes.
+        let pieces: [&[u8]; 9] = [
+            b"$G",
+            b"$$CRC",
+            b"*",
+            b"\r",
+            b"\n",
+            b",",
+            b"\xFF",
+            b"\xE2\x82",
+            b"K7HIO   ",
+        ];
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..20_000 {
+            let mut chunk = Vec::new();
+            for _ in 0..8 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                if x % 3 == 0 {
+                    chunk.push((x >> 8) as u8);
+                } else {
+                    chunk.extend_from_slice(pieces[(x >> 16) as usize % pieces.len()]);
+                }
+            }
+            for found in sc.feed(&chunk) {
+                let _ = parse(&found);
+            }
+            assert!(sc.buf.len() <= Scanner::MAX);
+        }
     }
 
     #[test]

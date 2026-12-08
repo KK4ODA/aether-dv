@@ -29,6 +29,9 @@ struct Shell {
     engine: Mutex<Option<Child>>,
     /// The update found by the last check.
     pending: Mutex<Option<Update>>,
+    /// Why the engine this app started stopped by itself, shown on the
+    /// connect screen until it starts again.
+    exited: Mutex<Option<String>>,
 }
 
 const DEFAULT_API: &str = "127.0.0.1:7373";
@@ -54,6 +57,58 @@ fn read_token(path: &std::path::Path) -> Option<String> {
         .ok()
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
+}
+
+/// The last lines of the engine's console log, colour codes removed.
+fn log_tail(path: &std::path::Path, lines: usize) -> String {
+    let out = std::fs::read_to_string(path).unwrap_or_default();
+    let mut plain = String::with_capacity(out.len());
+    let mut chars = out.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            // ESC [ ... final byte in @..~
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) && c != '[' {
+                    break;
+                }
+            }
+        } else {
+            plain.push(c);
+        }
+    }
+    let tail: Vec<&str> = plain
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("note: run with"))
+        .rev()
+        .take(lines)
+        .collect();
+    tail.into_iter().rev().collect::<Vec<_>>().join(" / ")
+}
+
+/// If the engine this app started has exited, forget it, remove its stale
+/// token and keep the reason for the connect screen.
+fn reap_engine(app: &tauri::AppHandle, state: &Shell) {
+    let Ok(mut guard) = state.engine.lock() else {
+        return;
+    };
+    let Some(Ok(Some(status))) = guard.as_mut().map(|c| c.try_wait()) else {
+        return;
+    };
+    *guard = None;
+    let Ok(token) = app_token_file(app) else {
+        return;
+    };
+    let _ = std::fs::remove_file(&token);
+    let log = token.with_file_name("aetherdv-console.log");
+    let msg = format!(
+        "The engine stopped ({status}): {}. Its output is in {}. Start it again below.",
+        log_tail(&log, 3),
+        log.display()
+    );
+    if let Ok(mut e) = state.exited.lock() {
+        *e = Some(msg);
+    }
 }
 
 /// Token file used for an engine this app starts.
@@ -82,6 +137,7 @@ fn engine_endpoint(
         .or_else(|| std::env::var("AETHERDV_API").ok())
         .unwrap_or_else(|| DEFAULT_API.into());
     loopback_only(&api)?;
+    reap_engine(&app, &state);
     let ours = state.engine.lock().map(|e| e.is_some()).unwrap_or(false);
     let candidates: Vec<PathBuf> = ours
         .then(|| app_token_file(&app).ok())
@@ -100,6 +156,9 @@ fn engine_endpoint(
             return Ok(Endpoint { api, token });
         }
     }
+    if let Some(msg) = state.exited.lock().ok().and_then(|e| e.clone()) {
+        return Err(msg);
+    }
     Err(format!(
         "No engine token found (looked at {}). Start the engine below, or enter the path of a running engine's aetherdv.token file.",
         candidates.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
@@ -115,7 +174,8 @@ fn bundled_engine() -> Option<PathBuf> {
 
 /// Start the bundled engine with the operator's configuration file. Its
 /// token goes to the app data directory; its console output to
-/// `aetherdv-console.log` there. Relative paths in the configuration are
+/// `aetherdv-console.log` there (the previous run's in
+/// `aetherdv-console.prev.log`). Relative paths in the configuration are
 /// relative to the configuration file.
 #[tauri::command]
 fn engine_start(
@@ -142,6 +202,11 @@ fn engine_start(
     let token = app_token_file(&app)?;
     let _ = std::fs::remove_file(&token);
     let log_path = token.with_file_name("aetherdv-console.log");
+    // Keep the previous run's output: it holds the error if that run crashed.
+    let _ = std::fs::rename(&log_path, token.with_file_name("aetherdv-console.prev.log"));
+    if let Ok(mut e) = state.exited.lock() {
+        *e = None;
+    }
     let log =
         std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
     let mut cmd = Command::new(&exe);
@@ -172,11 +237,9 @@ fn engine_start(
             return Ok(Endpoint { api, token: t });
         }
         if let Ok(Some(status)) = child.try_wait() {
-            let out = std::fs::read_to_string(&log_path).unwrap_or_default();
-            let tail: Vec<&str> = out.lines().rev().take(5).collect();
             return Err(format!(
                 "The engine stopped ({status}): {}",
-                tail.into_iter().rev().collect::<Vec<_>>().join(" / ")
+                log_tail(&log_path, 5)
             ));
         }
         if Instant::now() > deadline {
@@ -450,4 +513,23 @@ fn main() {
                 stop_engine(&app.state::<Shell>());
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_tail_shows_a_panic_without_colour_codes() {
+        // The end of a 0.3.17 console log that ended in a panic.
+        let log = "\u{1b}[2m2026-12-08T16:22:47.412333Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m chat line 73: receipt from KK4ODA (1 sent) \u{1b}[3mport\u{1b}[0m\u{1b}[2m=\u{1b}[0m\"TM D750\"\n\nthread 'tokio-rt-worker' (47824) panicked at crates\\aether-geo\\src\\lib.rs:556:20:\nstart byte index 993 is not a char boundary\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n";
+        let path = std::env::temp_dir().join(format!("aether-tail-{}.log", std::process::id()));
+        std::fs::write(&path, log).unwrap();
+        let tail = log_tail(&path, 3);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            tail,
+            "2026-12-08T16:22:47.412333Z  INFO chat line 73: receipt from KK4ODA (1 sent) port=\"TM D750\" / thread 'tokio-rt-worker' (47824) panicked at crates\\aether-geo\\src\\lib.rs:556:20: / start byte index 993 is not a char boundary"
+        );
+    }
 }
