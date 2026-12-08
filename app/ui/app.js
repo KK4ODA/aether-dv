@@ -1707,12 +1707,21 @@ const PIECE_CHOICES = [
 ];
 const pieceKey = (id) => `aether.pieceBytes.${id}`;
 
+// The fixed choices, plus the configuration file's value and the current one
+// when they are other sizes, so the file's value can always be chosen again.
+function pieceChoices(p) {
+  const out = [...PIECE_CHOICES];
+  const add = (n, label) => { if (n && !out.some(([m]) => m === n)) out.push([n, label]); };
+  add(p.pieceBytesConfig, `${p.pieceBytesConfig} bytes (from the configuration file)`);
+  add(p.pieceBytes, `${p.pieceBytes} bytes`);
+  return out.map(([n, label]) => [n, n === p.pieceBytesConfig && !label.includes('configuration') ? `${label}, as in the configuration file` : label]);
+}
+
 function pieceSection(p, out) {
   const sel = h('select', {
     id: 'piece-bytes', 'aria-describedby': 'piece-help',
     onchange: () => setPieceBytes(p.id, Number(sel.value)).catch((e) => { out.textContent = e.message; }),
-  }, ...[...PIECE_CHOICES, ...(PIECE_CHOICES.some(([n]) => n === p.pieceBytes) ? [] : [[p.pieceBytes, `${p.pieceBytes} bytes (from the configuration)`]])]
-    .map(([n, label]) => h('option', { value: n }, label)));
+  }, ...pieceChoices(p).map(([n, label]) => h('option', { value: n }, label)));
   sel.value = String(p.pieceBytes);
   return h('section', {}, h('h3', {}, 'Transmission size'),
     h('label', { class: 'muted' }, 'Bytes per transmission ', sel),
@@ -1723,16 +1732,35 @@ async function setPieceBytes(id, bytes) {
   const r = await Engine.call('ports.setPieceBytes', { id, bytes });
   const p = S.ports.find((x) => x.id === id);
   if (p) p.pieceBytes = r.pieceBytes;
-  try { localStorage.setItem(pieceKey(id), String(bytes)); } catch { /* per-computer convenience */ }
+  // Remembered with the file's value at the time: if the file changes, the
+  // file wins (restorePieceBytes).
+  try { localStorage.setItem(pieceKey(id), JSON.stringify({ bytes, config: p ? p.pieceBytesConfig : null })); } catch { /* per-computer convenience */ }
   render();
 }
 
+// This computer's choice for a port, if it still applies: it was made
+// against the configuration file's current value. A choice saved by 0.3.13
+// or earlier (a bare number) counts as made against the default, 180.
+function rememberedPieceBytes(p) {
+  let raw = null;
+  try { raw = localStorage.getItem(pieceKey(p.id)); } catch { return null; }
+  if (!raw) return null;
+  let saved;
+  try { saved = JSON.parse(raw); } catch { return null; }
+  if (typeof saved === 'number') saved = { bytes: saved, config: 180 };
+  if (!saved || !saved.bytes) return null;
+  if (saved.config !== p.pieceBytesConfig) {
+    try { localStorage.removeItem(pieceKey(p.id)); } catch { /* none */ }
+    return null;
+  }
+  return saved.bytes;
+}
+
 // Reapply this computer's choice after connecting (the engine starts from
-// its configuration).
+// its configuration), unless the configuration file's value has changed.
 async function restorePieceBytes() {
   for (const p of S.ports.filter((x) => x.pieceBytes)) {
-    let want = null;
-    try { want = Number(localStorage.getItem(pieceKey(p.id))) || null; } catch { /* none */ }
+    const want = rememberedPieceBytes(p);
     if (want && want !== p.pieceBytes) await setPieceBytes(p.id, want).catch(() => {});
   }
 }

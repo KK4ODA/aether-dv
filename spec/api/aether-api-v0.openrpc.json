@@ -2890,6 +2890,13 @@
             ],
             "description": "Most bytes per transmission (DV slow data ports)"
           },
+          "pieceBytesConfig": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The configuration file's value of pieceBytes, before any change made in the app"
+          },
           "link": {
             "type": [
               "string",
