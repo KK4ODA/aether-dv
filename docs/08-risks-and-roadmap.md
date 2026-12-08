@@ -94,13 +94,13 @@ C1 and C3–C4 need a D-RATS station and the owner's radios, and C6 needs the ha
 - E1 Layer-1 optimisations individually gated (ADR-0003), each with a measured gain ≥10 % or dropped.
 - E2 ALP v1 (receipts, resumable content-addressed transfers, SACK) **only for features whose need is shown by Phase C/D data**.
 - E3 Full UI: messaging, forms (**ICS-213** for the first release; others after), transfers, map with offline tiles, connections, diagnostics; screen-reader pass.
-- E4 Crash/power-loss tests pass (ADR-0007).
-- **Exit:** a 72-hour soak test with fault injection, with no lost queued messages and no stuck transfers.
+- E4 Crash tests pass (ADR-0007). Power-loss injection is out of scope (owner decision, 2026-12-08).
+- **Exit:** a 6-hour soak test with fault injection (cut from 72 hours by owner decision, 2026-12-08), with no lost queued messages and no stuck transfers.
 
 **Status 2026-12-08:**
 - E3, partly: messaging, ICS-213, transfers, connections, diagnostics, a position view and the map with offline maps (0.3.20) are built. The screen-reader pass is not done.
-- E4, partly: after a crash the engine now fails unfinished transfers, resends queued chat lines under an hour old and resends messages left queued or sending (`docs/soak-tests.md`). The restart test in `crates/aetherdv/tests/recovery.rs` covers each case. A 10-minute soak with 14 SIGKILLs (engines and server) and 12 link faults passed: 120 accepted items, none lost or stuck, no message received twice, and `PRAGMA integrity_check` clean on both stores. Power cuts and `fsync` failures are not injected; that needs a fault-injecting file system.
-- Exit soak: the 72-hour run has not been done. The runner is ready (`aetherdv-soak --hours 72`); a 6-hour run is under way in a cloud container that may be reclaimed before it ends.
+- E4, partly: after a crash the engine now fails unfinished transfers, resends queued chat lines under an hour old and resends messages left queued or sending (`docs/soak-tests.md`). The restart test in `crates/aetherdv/tests/recovery.rs` covers each case. A 10-minute soak with 14 SIGKILLs (engines and server) and 12 link faults passed: 120 accepted items, none lost or stuck, no message received twice, and `PRAGMA integrity_check` clean on both stores. Power cuts and `fsync` failures are out of scope and are not injected.
+- Exit soak: a 6-hour run (seed 20261208) started 2026-12-08 23:50 UTC; the result is pending.
 - E1 and E2 are not started; they wait on D4 data.
 
 ### Phase F — Ratflector server and release

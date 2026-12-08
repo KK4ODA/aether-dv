@@ -48,7 +48,7 @@ cargo build --release -p aetherdv -p aether-rfd --bins
 ```
 
 ```bash
-target/release/aetherdv-soak --dir soak-72h --hours 72
+target/release/aetherdv-soak --dir soak-6h --hours 6
 ```
 
 Options: `--minutes M` instead of `--hours`; `--seed N` repeats a run's schedule of kills, faults and traffic; `--kill-mean-s` (default 180), `--fault-mean-s` (default 120), `--settle-s` (default 600).
@@ -57,4 +57,4 @@ The folder gets one subfolder per station (configuration, database, engine log),
 
 ### Power cuts
 
-A SIGKILL stops the process; writes already handed to the operating system still reach the disk. A power cut can also lose writes the system had not yet written. The store uses SQLite in WAL mode with `synchronous=FULL`, so a commit returns only after it is on disk, and the engine acts on a row (sends it, answers the API) only after the commit. A power cut can therefore lose only work the engine had not yet acknowledged. The soak runner does not cut power or fail `fsync` calls; that would need a fault-injecting file system, which is not set up.
+A SIGKILL stops the process; writes already handed to the operating system still reach the disk. A power cut can also lose writes the system had not yet written. The store uses SQLite in WAL mode with `synchronous=FULL`, so a commit returns only after it is on disk, and the engine acts on a row (sends it, answers the API) only after the commit. A power cut can therefore lose only work the engine had not yet acknowledged. The soak runner does not cut power or fail `fsync` calls; that would need a fault-injecting file system, which is not set up. Power-cut testing is out of scope (owner decision, 2026-12-08).
