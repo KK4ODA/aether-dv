@@ -31,11 +31,10 @@ profile = "icom-ic9700"
 mode = "slow"
 flow = "xonxoff"        # honour the radio's XOFF/XON (default)
 # dtr = true            # raise DTR and RTS when the port opens. Windows leaves
-# rts = true            # both low unless asked; Linux and macOS raise them. On
-                        # Windows the IC-9700 took data only after long waits
-                        # with both low, and at once from PuTTY (2026-12-08).
-                        # Check that SET > Connectors > USB SEND/Keying uses
-                        # neither line of USB (B), or raising it keys the radio.
+# rts = true            # both low unless asked; Linux and macOS raise them.
+                        # The IC-9700 does not need them. If you set them, check
+                        # that SET > Connectors > USB SEND/Keying uses neither
+                        # line of USB (B), or raising it keys the radio.
 # link = "drats"        # D-RATS compatible frames; default "ecc" (error-corrected,
                         # only Aether DV reads them; see docs/adr/0010)
 # chat_sends = 1        # chat receipts: most sends of a line without one,

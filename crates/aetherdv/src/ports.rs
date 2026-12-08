@@ -697,6 +697,174 @@ fn radio_pieces<'a>(b: &'a [u8], ends: &[usize], cap: usize) -> Vec<&'a [u8]> {
 }
 /// Longest XOFF honoured before writing resumes (D-RATS waits 15 s).
 const XOFF_LIMIT: Duration = Duration::from_secs(20);
+/// Longest a read waits for a byte: also the longest a waiting write
+/// waits for its turn on the port.
+const READ_POLL: Duration = Duration::from_millis(10);
+/// Timeout of each write call (a write normally takes milliseconds).
+const WRITE_CALL: Duration = Duration::from_secs(2);
+/// A write that makes no progress for this long means the port is lost.
+const WRITE_STALL: Duration = Duration::from_secs(10);
+
+/// One thread owns a serial port and takes turns reading and writing.
+///
+/// serialport opens a Windows COM port for synchronous I/O, and Windows
+/// runs one call at a time on such a handle, even on a duplicated one.
+/// Aether DV used to read on one thread and write on another: the writer
+/// then waited behind the reader's back-to-back reads, 6 to 134 s on an
+/// IC-9700 in the December 2026 tests, while text pasted into PuTTY keyed
+/// the same radio at once. With one thread a write waits at most
+/// [`READ_POLL`]. The CI-V port has always worked this way.
+struct SerialIo {
+    port: Box<dyn serialport::SerialPort>,
+    io: mpsc::Sender<Io>,
+    /// The engine honours the radio's XOFF/XON (`flow = "xonxoff"`).
+    xonxoff: bool,
+    /// The radio's last flow byte was XOFF.
+    xoff: bool,
+}
+
+impl SerialIo {
+    fn run(
+        mut self,
+        jobs: std::sync::mpsc::Receiver<(Vec<u64>, Vec<u8>, Vec<usize>)>,
+        piece_bytes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        on_air_ms: impl Fn(usize) -> u64,
+    ) {
+        use std::sync::mpsc::TryRecvError;
+        loop {
+            let (ids, bytes, ends) = match jobs.try_recv() {
+                Ok(job) => job,
+                Err(TryRecvError::Empty) => {
+                    if self.read_once().is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                Err(TryRecvError::Disconnected) => return,
+            };
+            let piece_cap =
+                Some(piece_bytes.load(std::sync::atomic::Ordering::SeqCst)).filter(|&n| n > 0);
+            // The radio holds one over's worth: write the burst in
+            // item-aligned pieces of at most `piece_cap` bytes, each in one
+            // go, and let each go on the air before the next (bench
+            // large-file test: a 1260-byte write lost all but ~260 bytes).
+            // A single frame larger than the cap goes in small XOFF-checked
+            // chunks: split overs, but nothing lost.
+            let pieces = match piece_cap {
+                Some(cap) if bytes.len() > cap => radio_pieces(&bytes, &ends, cap),
+                _ => vec![&bytes[..]],
+            };
+            let mut last = 0;
+            for (i, piece) in pieces.iter().enumerate() {
+                if i > 0 {
+                    let wait = Duration::from_millis(on_air_ms(last) + PIECE_GAP_MS);
+                    if self.read_for(wait).is_err() {
+                        return;
+                    }
+                }
+                let chunk = match piece_cap {
+                    Some(cap) if piece.len() > cap => FRAME_CHUNK,
+                    _ => piece.len().max(1),
+                };
+                for c in piece.chunks(chunk) {
+                    if self.hold().is_err() {
+                        return;
+                    }
+                    if let Err(e) = self.write(c) {
+                        let _ = self
+                            .io
+                            .blocking_send(Io::Lost(format!("write failed: {e}")));
+                        return;
+                    }
+                }
+                last = piece.len();
+            }
+            if self.io.blocking_send(Io::Accepted(ids, last)).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// One read of at most [`READ_POLL`]. `Err` once the port or the
+    /// engine is gone (the engine has been told).
+    fn read_once(&mut self) -> Result<(), ()> {
+        let mut b = [0u8; 1024];
+        match self.port.read(&mut b) {
+            Ok(0) => Ok(()),
+            Ok(n) => {
+                if self.xonxoff {
+                    if let Some(&c) = b[..n].iter().rev().find(|&&c| c == XON || c == XOFF) {
+                        self.xoff = c == XOFF;
+                    }
+                }
+                self.io
+                    .blocking_send(Io::Rx(b[..n].to_vec()))
+                    .map_err(|_| ())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Ok(()),
+            Err(e) => {
+                let _ = self.io.blocking_send(Io::Lost(e.to_string()));
+                Err(())
+            }
+        }
+    }
+
+    /// Keep reading for `d`.
+    fn read_for(&mut self, d: Duration) -> Result<(), ()> {
+        let end = Instant::now() + d;
+        while Instant::now() < end {
+            self.read_once()?;
+        }
+        Ok(())
+    }
+
+    /// Keep reading while the radio says XOFF, up to [`XOFF_LIMIT`].
+    fn hold(&mut self) -> Result<(), ()> {
+        let since = Instant::now();
+        while self.xoff {
+            if since.elapsed() > XOFF_LIMIT {
+                self.xoff = false;
+                let _ = self.io.blocking_send(Io::XoffTimeout);
+                break;
+            }
+            self.read_once()?;
+        }
+        Ok(())
+    }
+
+    /// Write all of `b` and wait until the OS has sent it.
+    fn write(&mut self, mut b: &[u8]) -> std::io::Result<()> {
+        self.port.set_timeout(WRITE_CALL)?;
+        let mut progress = Instant::now();
+        let r = loop {
+            if b.is_empty() {
+                break self.port.flush();
+            }
+            match self.port.write(b) {
+                Ok(n) if n > 0 => {
+                    b = &b[n..];
+                    progress = Instant::now();
+                }
+                Ok(_) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
+                    ) => {}
+                Err(e) => break Err(e),
+            }
+            if progress.elapsed() > WRITE_STALL {
+                break Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "no byte written in 10 s",
+                ));
+            }
+        };
+        self.port.set_timeout(READ_POLL)?;
+        r
+    }
+}
 
 /// Holds and channel sense that outlive a reconnect.
 struct Persist {
@@ -883,7 +1051,7 @@ pub async fn run_serial(
         let (baud, soft, dtr, rts) = (p.baud, p.software_flow, p.dtr, p.rts);
         let opened = tokio::task::spawn_blocking(move || {
             let b = serialport::new(&path, baud)
-                .timeout(Duration::from_millis(100))
+                .timeout(READ_POLL)
                 .flow_control(if soft {
                     serialport::FlowControl::Software
                 } else {
@@ -942,108 +1110,18 @@ pub async fn run_serial(
             .await;
         let (io_tx, mut io_rx) = mpsc::channel::<Io>(256);
         let (wr_tx, wr_rx) = std::sync::mpsc::channel::<(Vec<u64>, Vec<u8>, Vec<usize>)>();
-        let mut reader = match port.try_clone() {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = evt
-                    .send(PortEvt::State {
-                        port: p.name.clone(),
-                        state: "lost",
-                        detail: Some(e.to_string()),
-                    })
-                    .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                continue;
-            }
-        };
-        let rx_tx = io_tx.clone();
-        let xoff = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (xoff_r, xoff_w, xonxoff) = (xoff.clone(), xoff.clone(), p.xonxoff);
         let piece_shared = piece_bytes.clone();
         let prof = make_profile(&persist);
         let on_air_ms = move |len: usize| {
             prof.tail_ms + (len as u64 * 1000) / prof.payload_rate_bps.max(1) as u64
         };
-        std::thread::spawn(move || {
-            let mut b = [0u8; 1024];
-            loop {
-                match reader.read(&mut b) {
-                    Ok(0) => {}
-                    Ok(n) => {
-                        // Flow control is acted on here, before the bytes
-                        // queue behind anything, so the writer stops fast.
-                        if xonxoff {
-                            if let Some(&c) = b[..n].iter().rev().find(|&&c| c == XON || c == XOFF)
-                            {
-                                xoff_r.store(c == XOFF, std::sync::atomic::Ordering::SeqCst);
-                            }
-                        }
-                        if rx_tx.blocking_send(Io::Rx(b[..n].to_vec())).is_err() {
-                            return;
-                        }
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
-                    Err(e) => {
-                        let _ = rx_tx.blocking_send(Io::Lost(e.to_string()));
-                        return;
-                    }
-                }
-            }
-        });
-        let mut writer = port;
-        let acc_tx = io_tx.clone();
-        std::thread::spawn(move || {
-            use std::sync::atomic::Ordering::SeqCst;
-            // Wait while the radio says XOFF (up to XOFF_LIMIT).
-            let hold = || {
-                if !xonxoff {
-                    return;
-                }
-                let since = Instant::now();
-                while xoff_w.load(SeqCst) {
-                    if since.elapsed() > XOFF_LIMIT {
-                        xoff_w.store(false, SeqCst);
-                        let _ = acc_tx.blocking_send(Io::XoffTimeout);
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            };
-            while let Ok((ids, bytes, ends)) = wr_rx.recv() {
-                let piece_cap = Some(piece_shared.load(SeqCst)).filter(|&n| n > 0);
-                // The radio holds one over's worth: write the burst in
-                // item-aligned pieces of at most `piece_cap` bytes, each
-                // in one go, and let each go on the air before the next
-                // (bench large-file test: a 1260-byte write lost all but
-                // ~260 bytes). A single frame larger than the cap goes in
-                // small XOFF-checked chunks: split overs, but nothing lost.
-                let pieces = match piece_cap {
-                    Some(cap) if bytes.len() > cap => radio_pieces(&bytes, &ends, cap),
-                    _ => vec![&bytes[..]],
-                };
-                let mut last = 0;
-                for (i, piece) in pieces.iter().enumerate() {
-                    if i > 0 {
-                        std::thread::sleep(Duration::from_millis(on_air_ms(last) + PIECE_GAP_MS));
-                    }
-                    let chunk = match piece_cap {
-                        Some(cap) if piece.len() > cap => FRAME_CHUNK,
-                        _ => piece.len().max(1),
-                    };
-                    for c in piece.chunks(chunk) {
-                        hold();
-                        if writer.write_all(c).and_then(|_| writer.flush()).is_err() {
-                            let _ = acc_tx.blocking_send(Io::Lost("write failed".into()));
-                            return;
-                        }
-                    }
-                    last = piece.len();
-                }
-                if acc_tx.blocking_send(Io::Accepted(ids, last)).is_err() {
-                    return;
-                }
-            }
-        });
+        let io = SerialIo {
+            port,
+            io: io_tx.clone(),
+            xonxoff: p.xonxoff,
+            xoff: false,
+        };
+        std::thread::spawn(move || io.run(wr_rx, piece_shared, on_air_ms));
         drop(io_tx);
         let mut sched = Scheduler::new(make_profile(&persist), epoch.elapsed().as_nanos() as u64);
         persist.restore(&mut sched, now());
