@@ -26,6 +26,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: System libraries for the Tauri shell
+        # The Ubuntu package mirror hung this step for over 40 min twice
+        # (2026-12-08); it normally takes about a minute.
+        timeout-minutes: 10
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
