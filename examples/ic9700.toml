@@ -1,7 +1,6 @@
 # aetherdv example: Icom IC-9700 on USB, DV slow data, plus a public ratflector.
 # IC-9700 setup (verify on your radio; see docs/03 §3):
 #   SET > Connectors > USB (B) Function = DV Data   (USB port A stays CI-V)
-#   SET > Connectors > DATA Function = DV Data     (GPS/Weather held data for minutes)
 #   SET > Connectors > CI-V > CI-V Transceive = OFF
 #   SET > DV/DD Set > DV Data TX = Auto
 #   SET > DV/DD Set > DV Fast Data > Fast Data = OFF   (slow; shared nets)

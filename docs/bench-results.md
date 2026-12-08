@@ -167,17 +167,21 @@ TM-D750 in the forest as KK4ODA-1 (Data mode, `mode = "fast"`, `piece_bytes = 18
 
 **Next:** F1's file transfer again. Raise `receipt_wait_s` to about 120 on the TM-D750 through the repeater.
 
-## 2026-12-07: IC-9700 keying with DATA Function changed (0.3.13)
+## 2026-12-07: IC-9700 slow to key through W4DOC C (0.3.13)
 
-IC-9700 on firmware 1.50 through W4DOC C, Fast Data, error-corrected frames. The radio's **DATA Function** ([DATA] jack) had been changed from DV Data to GPS/Weather, and **CI-V Transceive** turned ON.
+IC-9700 on firmware 1.50 through W4DOC C, Fast Data, error-corrected frames, CI-V Transceive ON. Two tests: **DATA Function** ([DATA] jack) on GPS/Weather, then back on DV Data. Both were slow, so that setting is not the cause.
 
-| Result | Evidence |
-|---|---|
-| The radio held data on USB (B) for minutes | A burst handed to the radio was taken 175.9 s later (`write_wait`). The next one, 347 B in 2 overs, was not taken in the 32 s left of the test. No XOFF was in force for at least 24 s of that wait, on a clear channel. |
-| It transmitted only three times, 0.6 to 0.7 s each | Frequency reports in pairs at 14.8/15.4, 39.2/39.8 and 52.2/52.9 s (CI-V Transceive reports the duplex shift at key-up and key-down; inferred, since polling pauses during writes). |
-| It heard its own over's tail from the repeater | 43 B at 39.8 s, 0.1 s after key-down; the radio's message log named KK4ODA. |
-| Chat lines stayed **Queued** | A line shows as sent only after the radio takes the whole write. |
+| Result | Test 1 (GPS/Weather) | Test 2 (DV Data) |
+|---|---|---|
+| The radio held data on USB (B) | A burst was taken 175.9 s after hand-off; the next, 347 B in 2 overs, not within the 32 s left | 215 B in 2 overs taken 100.2 s after hand-off |
+| Key-ups (0.6 to 0.9 s each) | 14.8, 39.2 and 52.2 s | First over 11.9 s after hand-off, second over 88 s after the first |
+| XOFF | Only 0.3 s, at a key-up | Only 0.3 s, at the first key-up |
+| Own over heard back from the repeater | 43 B, 0.1 s after key-down | 43 B, 0.1 s after key-down |
 
-With **DATA Function** back on DV Data, the radio keyed normally and the lines moved on to **Waiting for receipt**. Keep **DATA Function = DV Data** on the IC-9700; the cause inside the radio is unknown. **CI-V Transceive** goes back to OFF, as the radio guide says: when ON, every key-up and key-down makes the engine read the route again over CI-V.
+Key-up and key-down times are inferred from CI-V Transceive's frequency reports (the duplex shift), in pairs 0.6 to 0.9 s apart. CI-V polling pauses while a write is in progress, so the channel state during the waits was not recorded. For most of each wait the radio sent no XOFF and still did not read the port. On a quiet simplex channel in November it keyed 0.1 to 3.4 s after a write (Tests 5b/5c). On WX4GPB C in F1 it held writes up to 38 s. Cause unknown.
+
+Chat lines stay **Queued** during such a wait: a line shows as sent only after the radio takes the whole write.
+
+**Next:** with CI-V Transceive OFF (as the radio guide says), the same test through W4DOC C, then the same test on simplex. Watch the radio's RX indicator and S-meter while it waits.
 
 **Fixed in 0.3.14:** `chat.history` now carries the receipt state, so reloading the chat (switching tabs) no longer turns **Waiting for receipt** or **No receipt** into plain **Transmitted**.
