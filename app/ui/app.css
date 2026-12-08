@@ -74,7 +74,7 @@ button { font: inherit; color: inherit; }
 .rail .sep { height: 1px; background: var(--line-hair); margin: var(--s3) var(--s5); }
 
 /* ---- main + drawer ---- */
-.main { grid-area: main; min-height: 0; overflow: hidden; }
+.main { grid-area: main; min-height: 0; overflow: hidden; container: main / inline-size; }
 .drawer { grid-area: drawer; display: flex; align-items: center; gap: var(--s6); padding: 0 var(--s5);
   background: var(--bg-sunken); border-top: 1px solid var(--line-hair); color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; }
 .drawer time { color: var(--text-3); margin-right: var(--s3); }

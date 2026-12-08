@@ -665,6 +665,7 @@ impl Engine {
                     "engineVersion": crate::station::VERSION, "apiVersion": crate::api::API_VERSION,
                     "profile": self.station.callsign, "uptimeMs": self.started.elapsed().as_millis() as u64,
                     "filesDir": self.files_dir,
+                    "ownPosition": self.own_position.as_ref().map(|p| json!({ "lat": p.lat, "lon": p.lon, "comment": p.comment })),
                 })));
             }
             Cmd::Ports(r) => {

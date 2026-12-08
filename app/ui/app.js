@@ -30,7 +30,7 @@ function h(tag, attrs, ...kids) {
 // bottom) of its divider. Double-click or Enter puts the default back.
 const SPLITS = {
   rail: { v: '--rail-w', end: false, min: 120, max: 320, dflt: 172, label: 'Width of the section list' },
-  chatSide: { v: '--chat-side-w', end: true, min: 160, max: 640, dflt: 300, label: 'Width of the Heard and Waiting to send panel' },
+  chatSide: { v: '--chat-side-w', end: true, min: 160, max: 640, dflt: 300, label: 'Width of the Heard and Transfers in progress panel' },
   msgList: { v: '--msg-list-w', end: false, min: 180, max: 640, dflt: 300, label: 'Width of the message list' },
   msgSide: { v: '--msg-side-w', end: true, min: 200, max: 640, dflt: 340, label: 'Width of the delivery panel' },
   guidesList: { v: '--guides-list-w', end: false, min: 180, max: 560, dflt: 280, label: 'Width of the radio list' },
@@ -70,7 +70,7 @@ function resetSplit(name) {
 function splitter(name) {
   const c = SPLITS[name];
   const el = h('div', {
-    class: 'split', role: 'separator', tabindex: 0, 'aria-orientation': 'vertical',
+    class: 'split', role: 'separator', tabindex: 0, 'aria-orientation': 'vertical', 'data-split': name,
     'aria-label': c.label, 'aria-valuemin': c.min, 'aria-valuemax': c.max,
     title: 'Drag to resize. Double-click to reset.',
     style: `${c.end ? 'right' : 'left'}: calc(var(${c.v}, ${c.dflt}px) - 3px)`,
@@ -203,6 +203,8 @@ const S = {
   rtt: new Map(), // ping reply line id -> round trip (ms)
   versionAsked: new Set(),
   filesDir: null, // where the engine saves received files
+  ownPosition: null, // [position] from the configuration, or null
+  posNote: '', // result of the last Send my position
 };
 
 function loadPref(key, dflt) {
@@ -264,6 +266,7 @@ const Engine = {
         this.retry = 1000;
         S.me = hello.profile;
         S.filesDir = hello.filesDir || null;
+        S.ownPosition = hello.ownPosition || null;
         S.connected = true;
         S.lastError = '';
         await this.call('events.subscribe', { topics: [] });
@@ -997,7 +1000,7 @@ function buildChat() {
       h('h2', {}, 'Heard'),
       h('ul', { class: 'stations', id: 'heard', 'aria-label': 'Heard stations. Right-click or press the menu key for actions.' }),
       h('p', { class: 'faint hint' }, 'Right-click for Ping all stations.'),
-      h('h2', {}, 'Waiting to send'), h('ul', { class: 'queue', id: 'queue' })));
+      h('h2', {}, 'Transfers in progress'), h('ul', { class: 'queue', id: 'queue' })));
   // Right-click anywhere in the Heard panel: actions for all stations, or
   // for the one under the pointer.
   $('aside', view).addEventListener('contextmenu', (e) => {
@@ -1170,14 +1173,19 @@ function updateChat(view) {
     p ? h('span', { class: `tag ${modeOf(p).mode}` }, modeOf(p).label) : h('span'), h('span', { class: 'ago' }, ago(s.lastHeard)));
   }) : [h('li', { class: 'faint' }, 'No stations heard yet')]));
   const active = [...S.transfers.values()].filter((t) => !['done', 'failed', 'cancelled'].includes(t.state));
-  $('#queue', view).replaceChildren(...(active.length ? active.map(transferCard) : [h('li', { class: 'faint' }, 'Nothing waiting')]));
+  $('#queue', view).replaceChildren(...(active.length ? active.map(transferCard) : [h('li', { class: 'faint' }, 'None')]));
+}
+
+// A transfer's state in words; the engine says "sending" for both directions.
+function xferWord(t) {
+  return ({ opening: 'Opening', offering: 'Offering' })[t.state] || (t.direction === 'send' ? 'Sending' : 'Receiving');
 }
 
 function transferCard(t) {
   const pctv = t.totalBytes ? Math.round((100 * t.doneBytes) / t.totalBytes) : 0;
   return h('li', {},
     h('div', { class: 'q1' }, h('span', {}, `${t.filename} ${t.direction === 'send' ? 'to' : 'from'} `, h('span', { class: 'call' }, t.peer)),
-      h('span', { class: 'st pending' }, t.state === 'opening' ? 'Opening' : t.state === 'offering' ? 'Offering' : t.direction === 'send' ? 'Sending' : 'Receiving')),
+      h('span', { class: 'st pending' }, xferWord(t))),
     h('div', { class: 'bar', role: 'progressbar', 'aria-valuenow': pctv, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': `${t.filename} progress` },
       h('span', { style: `width:${pctv}%` })),
     h('div', { class: 'q2' }, h('span', {}, xferStage(t)), h('span', {}, t.retries ? `${t.retries} retries` : ''),
@@ -1327,7 +1335,7 @@ function offerFile(file) {
           const confirmReflector = !!(port.route && port.route.scope === 'reflector');
           const t = await Engine.call('transfers.sendData', { portId: port.id, peer: dst, name: file.name, contentBase64: content, confirmReflector });
           S.transfers.set(t.id, t);
-          S.sys.push({ at: Date.now(), portId: port.id, peer: dst, who: 'File', text: [`Sending ${file.name} (${kb(file.size)}) to `, h('span', { class: 'call' }, dst), '. Progress is under Waiting to send.'] });
+          S.sys.push({ at: Date.now(), portId: port.id, peer: dst, who: 'File', text: [`Sending ${file.name} (${kb(file.size)}) to `, h('span', { class: 'call' }, dst), '. Progress is under Transfers in progress.'] });
           dlg.close();
           render();
         } catch (e) {
@@ -1382,7 +1390,7 @@ async function renderMessages(main) {
         h('div', { class: 'r3' }, stBadge(m.state)))) : [h('li', { class: 'faint' }, 'No messages here')])));
   const doc = h('section', { class: 'doc', 'aria-label': 'Message' });
   const delivery = h('aside', { class: 'delivery', 'aria-label': 'Delivery' });
-  main.replaceChildren(h('div', { class: 'msgview' }, list, doc, delivery, splitter('msgList'), splitter('msgSide')));
+  main.replaceChildren(h('div', { class: `msgview${S.composing ? ' composing' : ''}` }, list, h('div', { class: 'msgbody' }, doc, delivery), splitter('msgList'), splitter('msgSide')));
   if (S.composing) {
     doc.replaceChildren(composeForm());
     return;
@@ -1495,7 +1503,7 @@ function renderTransfers(main) {
           h('td', {}, t.state === 'done' ? h('span', { class: 'st ok', title: t.stateReason || '' }, t.direction === 'send' ? 'Handed off' : 'Received')
             : t.state === 'failed' ? h('span', { class: 'st fail', title: t.stateReason || '' }, t.stateReason || 'Failed')
             : h('span', { class: 'st pending', title: p && p.channel && p.channel.holdsTimers ? 'Timers are paused while the channel is held' : '' },
-              p && (routeHeld(p) || (p.channel && p.channel.holdsTimers)) ? `${t.state}, ${routeHeld(p) ? GATE_WORDS[p.route.gate] : channelWords(p)}`.toLowerCase().replace(/^./, (c) => c.toUpperCase()) : t.state)),
+              p && (routeHeld(p) || (p.channel && p.channel.holdsTimers)) ? `${xferWord(t)}, ${(routeHeld(p) ? GATE_WORDS[p.route.gate] : channelWords(p)).toLowerCase()}` : xferWord(t))),
           h('td', {}, h('div', { class: 'prog' }, h('div', { class: `bar ${p ? modeOf(p).mode : ''}`, role: 'progressbar', 'aria-valuenow': pctv, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': `${t.filename} progress` }, h('span', { style: `width:${pctv}%` })), h('span', { class: 'num' }, `${pctv}%`))),
           h('td', { class: 'num' }, t.retries),
           h('td', {}, active ? h('button', { class: 'btn quiet', onclick: () => cancelTransfer(t) }, 'Cancel')
@@ -1847,10 +1855,42 @@ async function restoreChatSends() {
 }
 
 // ---------------------------------------------------------------- stations
+// Positions arrive only when a station sends one (Send my position, or a
+// radio passing on D-PRS it heard). Ours comes from [position].
+function positionControls() {
+  const mine = S.ownPosition;
+  if (!mine) {
+    return h('span', { class: 'muted', style: 'margin-left:auto' },
+      'To send your position, add [position] with lat and lon to your configuration file.');
+  }
+  const ports = S.ports.filter((p) => p.kind === 'serial' || p.kind === 'ratflector');
+  const via = h('select', { class: 'field', 'aria-label': 'Port for your position' },
+    ...ports.map((p) => h('option', { value: p.id }, p.name)));
+  const note = h('span', { class: 'muted', role: 'status' }, S.posNote);
+  const btn = h('button', {
+    class: 'btn',
+    title: `Sends ${fmtPos(mine.lat, mine.lon)}${mine.comment ? `, "${mine.comment}"` : ''} to everyone (D-PRS)`,
+    onclick: async () => {
+      btn.disabled = true;
+      try {
+        await Engine.call('stations.sendPosition', { portId: via.value });
+        S.posNote = `Sent to everyone on ${via.value} at ${hms(Date.now())}.`;
+      } catch (e) {
+        S.posNote = e.message;
+      } finally {
+        note.textContent = S.posNote;
+        btn.disabled = false;
+      }
+    },
+  }, 'Send my position');
+  return h('span', { style: 'margin-left:auto; display:flex; gap:var(--s3); align-items:center' },
+    note, ports.length > 1 ? via : null, btn);
+}
+
 function renderStations(main) {
   const rows = [...S.stations.values()].sort((a, b) => (b.lastHeard || 0) - (a.lastHeard || 0));
   main.replaceChildren(h('div', { class: 'xfer', style: 'grid-template-rows: 44px 1fr' },
-    h('div', { class: 'pane-head' }, h('h1', {}, 'Stations')),
+    h('div', { class: 'pane-head' }, h('h1', {}, 'Stations'), positionControls()),
     h('div', { class: 'tablewrap' }, rows.length ? h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, ...['Callsign', 'Last heard', 'Software', 'Position', 'Comment'].map((c) => h('th', { scope: 'col' }, c)))),
       h('tbody', {}, ...rows.map((s) => {
