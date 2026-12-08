@@ -535,7 +535,11 @@ impl Engine {
                 self.xfers.hold(&port, xfer::Hold::Write, now);
                 self.on_burst(&port, air_ms)
             }
-            PortEvt::Written { port, blocked_ms } => {
+            PortEvt::Written {
+                port,
+                blocked_ms,
+                last_air_ms,
+            } => {
                 if let Some(civ) = self
                     .ports
                     .get(&port)
@@ -546,7 +550,7 @@ impl Engine {
                 }
                 // The timers held since hand-off restart now, later by the
                 // whole write. Below 250 ms it's just the serial line.
-                self.on_written(&port);
+                self.on_written(&port, last_air_ms);
                 let now = self.now();
                 self.xfers.release(&port, xfer::Hold::Write, now);
                 if blocked_ms >= 250 {
@@ -1441,6 +1445,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                         max_over_ms: rc.max_over_ms,
                         duty_percent: rc.duty_percent,
                         duty_window_s: rc.duty_window_s,
+                        piece_gap_ms: rc.piece_gap_ms,
                     },
                     infer_voice: route.as_ref().map_or(true, |r| r.infer_voice),
                     start_held: !crate::route::Guard::new(r.clone(), civ_capable, 30)

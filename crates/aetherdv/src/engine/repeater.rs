@@ -650,11 +650,12 @@ impl Engine {
         }
     }
 
-    /// The radio took the whole burst. On a repeater the IC-9700 can take
-    /// data seconds after hand-off (4.5-29 s, on-air tests R1/R2), so an
-    /// access check's answer window starts no earlier than now.
-    pub(super) fn on_written(&mut self, port: &str) {
-        let now = unix_ms();
+    /// The radio took the whole burst; its last over (`last_air_ms` on
+    /// air) is still to go out. A burst of several overs is written over
+    /// seconds (the gap between overs), so an access check's answer
+    /// window starts no earlier than the end of that last over.
+    pub(super) fn on_written(&mut self, port: &str, last_air_ms: u64) {
+        let now = unix_ms() + last_air_ms as i64;
         if let Some(chk) = self
             .ports
             .get_mut(port)

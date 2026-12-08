@@ -199,7 +199,7 @@ repeater = "W4DOC  B"       # R1: call sign padded to 7 + module
 scope = "repeater"          # repeater | reflector   (only when via = repeater)
 # Advanced, all optional; defaults come from the preset for via + scope
 # holdoff_ms, jitter_ms, voice_gap_ms, min_gap_ms, max_over_ms,
-# duty_percent, duty_window_s, verify = "civ" | "operator"
+# duty_percent, duty_window_s, piece_gap_ms, verify = "civ" | "operator"
 
 [port.civ]                  # existing; now also used for route + channel sense
 path = "/dev/serial/by-id/…-if00"

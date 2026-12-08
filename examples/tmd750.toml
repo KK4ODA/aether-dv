@@ -43,6 +43,9 @@ flow = "xonxoff"
 # via = "repeater"
 # repeater = "W4DOC B"
 # scope = "repeater"
+# piece_gap_ms = 3500     # pause between the overs of one transmission, after the
+                          # last over's air time: lets the repeater's reply end
+                          # first (default 3500 through a repeater, 400 direct)
 # Other repeaters: save them in the app (port panel, Repeater) and choose one
 # there; then tune the radio to it. The app's choice is kept until the
 # route above changes (docs/10 §4.12).
