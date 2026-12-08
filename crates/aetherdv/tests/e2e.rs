@@ -589,6 +589,24 @@ mod serial {
         })
         .await;
         let id = sent["id"].as_i64().unwrap();
+        // A reload (chat.history) shows the same receipt state.
+        let hist = ask(&h, |reply| Cmd::ChatHistory {
+            port: None,
+            limit: 50,
+            reply,
+        })
+        .await
+        .unwrap();
+        let line = hist
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == id)
+            .unwrap();
+        assert_eq!(
+            (line["receipt"].as_str(), line["sends"].as_u64()),
+            (Some("none"), Some(1))
+        );
         let r = ask(&h, |reply| Cmd::ChatResend { id, reply })
             .await
             .unwrap();
