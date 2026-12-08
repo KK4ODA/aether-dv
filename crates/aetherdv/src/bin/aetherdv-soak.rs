@@ -258,6 +258,9 @@ struct Proc {
 
 impl Proc {
     fn start(&mut self) {
+        if self.up() {
+            return;
+        }
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -691,7 +694,9 @@ fn main() {
                     }
                 }
             }
-            restart.push((now + down, who));
+            if !restart.iter().any(|&(_, w)| w == who) {
+                restart.push((now + down, who));
+            }
             next_kill = now + rng.exp(o.kill_mean);
         }
         if now >= next_fault {
