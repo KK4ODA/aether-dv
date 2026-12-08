@@ -865,6 +865,7 @@ async fn file_and_form_transfer_through_aether_rfd() {
 
     let list = ask(&b, |reply| Cmd::Transfers {
         include_finished: true,
+        limit: 500,
         reply,
     })
     .await
@@ -903,6 +904,7 @@ async fn file_and_form_transfer_through_aether_rfd() {
     .await;
     let active = ask(&b, |reply| Cmd::Transfers {
         include_finished: false,
+        limit: 500,
         reply,
     })
     .await

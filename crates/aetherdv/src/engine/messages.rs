@@ -83,7 +83,7 @@ fn event_json(e: &MessageEvent) -> Value {
 
 /// Where a message state change happened.
 #[derive(Clone, Copy)]
-struct Via<'a> {
+pub(super) struct Via<'a> {
     port: &'a str,
     path_kind: &'a str,
     /// (next hop, evidence) when the message left our hands.
@@ -319,7 +319,11 @@ impl Engine {
         Ok(message_json(&m))
     }
 
-    async fn send_message(&mut self, id: &str, port: Option<String>) -> Result<Value, ApiError> {
+    pub(super) async fn send_message(
+        &mut self,
+        id: &str,
+        port: Option<String>,
+    ) -> Result<Value, ApiError> {
         let internal = |e: aether_store::Error| ApiError::new(E_INTERNAL, e.to_string());
         let m = self
             .store
@@ -410,7 +414,7 @@ impl Engine {
     }
 
     /// Record and publish a message state change.
-    fn message_state(
+    pub(super) fn message_state(
         &mut self,
         id: &str,
         state: &str,

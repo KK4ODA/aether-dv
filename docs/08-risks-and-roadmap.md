@@ -43,7 +43,7 @@ Each phase ends with a review. **A phase is not complete until every criterion h
 
 ### Phase B — Architecture (2–4 weeks of design work)
 
-**Status 2026-10-29:** B1–B3 and B5 done; B4 built and audited, **awaiting owner acceptance**. Details: `phase-b/README.md`.
+**Status 2026-12-08:** done. B1–B3 and B5 were done on 2026-10-29 (details: `phase-b/README.md`). B4 is closed: the mockups were never formally accepted, and the working UI built from them has replaced them, shipped in 0.2.x and 0.3.x and used on air by the owner.
 - B1 ADRs 0001–0008 accepted or amended.
 - B2 Formal state machines (TLA+ or model-based test specs) for legacy ARQ, the scheduler, the ratflector client and message delivery, with legacy defects P1–P18 encoded as negative cases.
 - B3 API schema v0 (engine ↔ UI) and storage schema v0.
@@ -71,6 +71,12 @@ Scope is deliberately small: engine, codec, serial adapter, ratflector client, C
 
 C1 and C3–C4 need a D-RATS station and the owner's radios, and C6 needs the hardware. Procedures: `phase-c/README.md`. Phase D groundwork (CI-V Fast Data check, read and guarded set) is in place, at Simulated level.
 
+**Status 2026-12-08:**
+- C3 is done for the IC-9700 and ID-52 PLUS in slow mode, on simplex (bench Tests 1 to 5, 3 to 6 November; `bench-results.md`).
+- C4 is done between two Aether DV stations over the air, on simplex and through the WX4GPB C and W4DOC C repeaters (0.3.7 to 0.3.17). It has **not** been run with a D-RATS station.
+- C1 and C6 are still open. Neither has been run against unmodified D-RATS 0.4.2, so interop is shown only against D-RATS-shaped test traffic.
+- C2 has not been tried against a public ratflector or real NAT timeouts. The soak runner (Phase E) now exercises dropped and stalled ratflector connections in simulation.
+
 ### Phase D — DV Fast Data
 - D1 Hardware profiles for the **IC-9700 and ID-52 PLUS** in Fast mode, plus the **TM-D750** (capability determined by test), with HW-2…HW-5 in fast mode.
 - D2 HW-8 compatibility matrix published.
@@ -79,12 +85,22 @@ C1 and C3–C4 need a D-RATS station and the owner's radios, and C6 needs the ha
 - D5 Mode policy (ADR-0005) implemented; fallback behaviour demonstrated when a peer is slow-only.
 - **Exit:** a report with hypotheses H1–H3 confirmed or refuted; mode UX validated with ≥3 operators.
 
+**Status 2026-12-08:**
+- D1, partly: Fast Data works both ways between the IC-9700 and the TM-D750, on simplex and through WX4GPB C and W4DOC C (test F1, 6 December; 0.3.11 to 0.3.17). The TM-D750 sends and receives data only as Fast Data. The ID-52 PLUS has not been tested in Fast mode.
+- Open fault: through W4DOC C, the TM-D750 sometimes holds or loses its later overs of a multi-over send (0.3.15, 0.3.17). Next test: `piece_gap_ms = 6000` on the D750, then `piece_bytes = 400`.
+- D2 (HW-8 matrix), D3 with D-RATS, D4 (performance report, N ≥ 10) and the exit criteria are not started. D5 is not implemented: the data mode is set per port, not chosen per peer as ADR-0005 describes.
+
 ### Phase E — Enhanced transport and full UI
 - E1 Layer-1 optimisations individually gated (ADR-0003), each with a measured gain ≥10 % or dropped.
 - E2 ALP v1 (receipts, resumable content-addressed transfers, SACK) **only for features whose need is shown by Phase C/D data**.
 - E3 Full UI: messaging, forms (**ICS-213** for the first release; others after), transfers, map with offline tiles, connections, diagnostics; screen-reader pass.
 - E4 Crash/power-loss tests pass (ADR-0007).
 - **Exit:** a 72-hour soak test with fault injection, with no lost queued messages and no stuck transfers.
+
+**Status 2026-12-08:**
+- E3, partly: messaging, ICS-213, transfers, connections, diagnostics, a position view and the map with offline maps (0.3.20) are built. The screen-reader pass is not done.
+- E4: see the E4 and soak results below.
+- E1 and E2 are not started; they wait on D4 data.
 
 ### Phase F — Ratflector server and release
 - F1 `aetherdv-rfd`: legacy-compatible (I against D-RATS 0.4.2 clients); loop suite passes; 200 simulated clients on a Raspberry Pi 4 at <30 % CPU; graceful restart.

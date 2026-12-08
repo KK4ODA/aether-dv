@@ -336,8 +336,10 @@ async fn session(
                     .get("includeFinished")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(500) as u32;
                 ask(&engine, |reply| Cmd::Transfers {
                     include_finished,
+                    limit,
                     reply,
                 })
                 .await
