@@ -23,6 +23,16 @@ api_listen = "127.0.0.1:7375"
 # comment = "Aether DV"
 # symbol = "/-"            # APRS symbol: table + code ("/-" house, "/>" car)
 
+# A live position from a GPS instead (used while it has a fix; [position]
+# is the fallback). Either a USB/serial GPS or an NMEA stream from a phone
+# app such as GPS2IP (laptop and phone on the same network, e.g. the phone's
+# hotspot). The radio's own GPS can't be read in DV/DR mode (manual p. 61).
+# [gps]
+# serial = "COM9"          # the GPS's COM port; baud = 4800 (default) or 9600
+# tcp = "192.168.1.20:11123"   # or: the address and port the app shows
+# beacon_min = 10          # optional: send every 10 min, after moving 200 m
+# (comment and symbol work as in [position]; the symbol defaults to "/>", car)
+
 [[port]]
 kind = "serial"
 name = "TM-D750"

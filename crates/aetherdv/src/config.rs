@@ -10,11 +10,20 @@
 //! capture_dir = "captures"         # optional; default "captures" next to the DB
 //! receipt_wait_s = 45              # optional; wait for a chat receipt before resending
 //!
-//! [position]                       # optional; sent only when you ask
+//! [position]                       # optional; sent when you ask (Stations > Send my position)
 //! lat = 33.749
 //! lon = -84.388
 //! comment = "EOC"
 //! symbol = "/-"
+//!
+//! [gps]                            # optional; a live position instead of [position]
+//! serial = "COM9"                  # a USB or serial GPS (NMEA), or:
+//! # tcp = "192.168.1.20:11123"     # NMEA over TCP from a phone app (GPS2IP)
+//! baud = 4800                      # serial only; 4800 (default) or 9600
+//! # beacon_min = 10                # send our position every N minutes, after moving 200 m
+//! # port = "TM-D750"               # where beacons go (default: the only port)
+//! symbol = "/>"                    # APRS symbol for the live position (default car)
+//! # comment = "Mobile"             # default: [position] comment, or "Aether DV"
 //!
 //! [[port]]
 //! kind = "ratflector"
@@ -70,9 +79,11 @@ pub struct Config {
     /// our transmission ends, before sending the line again (ADR-0011).
     #[serde(default = "default_receipt_wait")]
     pub receipt_wait_s: u64,
-    /// This station's fixed position, sent only on request
-    /// (`stations.sendPosition`); there is no automatic beacon.
+    /// This station's fixed position, sent on request
+    /// (`stations.sendPosition`), and the fallback when `[gps]` has no fix.
     pub position: Option<PositionConfig>,
+    /// A live position from a GPS receiver or an NMEA stream.
+    pub gps: Option<GpsConfig>,
     #[serde(default, rename = "port")]
     pub ports: Vec<PortConfig>,
 }
@@ -223,6 +234,44 @@ pub struct PositionConfig {
     /// APRS symbol, table + code (`/-` house, `/>` car, `/a` ambulance).
     #[serde(default = "default_symbol")]
     pub symbol: String,
+}
+
+/// Where this station's live position comes from: a serial NMEA receiver
+/// or an NMEA stream over TCP. Exactly one of `serial` and `tcp`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GpsConfig {
+    pub serial: Option<String>,
+    #[serde(default = "default_gps_baud")]
+    pub baud: u32,
+    pub tcp: Option<String>,
+    /// Send our position automatically every this many minutes, when it
+    /// has moved at least `BEACON_MOVE_M` since the last one sent.
+    pub beacon_min: Option<u64>,
+    /// Port for automatic beacons; default the only port.
+    pub port: Option<String>,
+    #[serde(default = "default_gps_symbol")]
+    pub symbol: String,
+    pub comment: Option<String>,
+}
+
+impl GpsConfig {
+    /// The source in words, for logs and the app.
+    pub fn source(&self) -> String {
+        match (&self.serial, &self.tcp) {
+            (Some(s), _) => format!("{s} @ {}", self.baud),
+            (None, Some(t)) => format!("tcp {t}"),
+            (None, None) => "none".into(),
+        }
+    }
+}
+
+fn default_gps_baud() -> u32 {
+    4800
+}
+
+fn default_gps_symbol() -> String {
+    "/>".into()
 }
 
 fn default_pos_comment() -> String {
@@ -377,6 +426,38 @@ impl Config {
                 ));
             }
         }
+        if let Some(g) = &c.gps {
+            let bad = |m: &str| Err(ConfigError::Invalid(format!("gps: {m}")));
+            match (&g.serial, &g.tcp) {
+                (Some(_), Some(_)) | (None, None) => return bad("set either serial or tcp"),
+                (None, Some(t)) => {
+                    let ok = t.rsplit_once(':').is_some_and(|(h, p)| {
+                        !h.is_empty() && p.parse::<u16>().is_ok_and(|p| p > 0)
+                    });
+                    if !ok {
+                        return bad("tcp must be host:port, e.g. \"192.168.1.20:11123\"");
+                    }
+                }
+                (Some(_), None) => {}
+            }
+            if g.symbol.chars().count() != 2 {
+                return bad("symbol must be 2 characters (table + code)");
+            }
+            if let Some(m) = g.beacon_min {
+                if !(1..=1440).contains(&m) {
+                    return bad("beacon_min must be 1 to 1440");
+                }
+                match &g.port {
+                    Some(p) if !c.ports.iter().any(|x| x.name() == p) => {
+                        return bad(&format!("port '{p}' is not a configured port"));
+                    }
+                    None if c.ports.len() != 1 => {
+                        return bad("beacon_min needs port = the port to send on");
+                    }
+                    _ => {}
+                }
+            }
+        }
         if !(5..=600).contains(&c.receipt_wait_s) {
             return Err(ConfigError::Invalid(
                 "receipt_wait_s must be 5 to 600".into(),
@@ -478,6 +559,14 @@ mod tests {
             let c =
                 Config::parse(&with_pos).unwrap_or_else(|e| panic!("{name} with position: {e}"));
             assert_eq!(c.position.unwrap().symbol, "/-");
+            if text.contains("# [gps]") {
+                let with_gps = text
+                    .replace("# [gps]", "[gps]")
+                    .replace("# serial = ", "serial = ")
+                    .replace("# beacon_min = ", "beacon_min = ");
+                let c = Config::parse(&with_gps).unwrap_or_else(|e| panic!("{name} with gps: {e}"));
+                assert_eq!(c.gps.unwrap().beacon_min, Some(10));
+            }
             let with_route = text
                 .replace("# [port.route]", "[port.route]")
                 .replace("# via = ", "via = ")
@@ -491,6 +580,35 @@ mod tests {
         }
         let bad = "callsign = \"KK4ODA\"\n[position]\nlat = 95.0\nlon = 0.0\n";
         assert!(Config::parse(bad).is_err());
+    }
+
+    #[test]
+    fn gps_section() {
+        let port = "[[port]]\nkind = \"serial\"\nname = \"r\"\npath = \"/dev/x\"\nprofile = \"icom-id52plus\"\n";
+        let cfg =
+            |gps: &str| Config::parse(&format!("callsign = \"KK4ODA\"\n[gps]\n{gps}\n{port}"));
+        let g = cfg("serial = \"COM9\"").unwrap().gps.unwrap();
+        assert_eq!(
+            (g.baud, g.symbol.as_str(), g.source()),
+            (4800, "/>", "COM9 @ 4800".to_string())
+        );
+        let g = cfg("tcp = \"192.168.1.20:11123\"\nbeacon_min = 10")
+            .unwrap()
+            .gps
+            .unwrap();
+        assert_eq!(g.beacon_min, Some(10));
+        for bad in [
+            "",
+            "serial = \"COM9\"\ntcp = \"h:1\"",
+            "tcp = \"192.168.1.20\"",
+            "tcp = \"h:0\"",
+            "serial = \"COM9\"\nbeacon_min = 0",
+            "serial = \"COM9\"\nbeacon_min = 5\nport = \"nope\"",
+            "serial = \"COM9\"\nsymbol = \"x\"",
+            "serial = \"COM9\"\nspeed = 1",
+        ] {
+            assert!(cfg(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

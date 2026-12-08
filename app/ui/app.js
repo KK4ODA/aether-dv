@@ -205,6 +205,7 @@ const S = {
   filesDir: null, // where the engine saves received files
   ownPosition: null, // [position] from the configuration, or null
   posNote: '', // result of the last Send my position
+  gps: null, // {source, state, why, beaconMin, fix: {lat, lon, at}} from [gps], or null
 };
 
 function loadPref(key, dflt) {
@@ -267,6 +268,7 @@ const Engine = {
         S.me = hello.profile;
         S.filesDir = hello.filesDir || null;
         S.ownPosition = hello.ownPosition || null;
+        S.gps = hello.gps || null;
         S.connected = true;
         S.lastError = '';
         await this.call('events.subscribe', { topics: [] });
@@ -407,6 +409,9 @@ function onEvent(topic, d) {
     case 'station.position':
       // Shown in chat through the chat line that carried it.
       S.positions.set(d.callsign, d);
+      break;
+    case 'gps.status':
+      S.gps = d;
       break;
     case 'transfer.progress': {
       const prev = S.transfers.get(d.id);
@@ -1856,44 +1861,74 @@ async function restoreChatSends() {
 
 // ---------------------------------------------------------------- stations
 // Positions arrive only when a station sends one (Send my position, or a
-// radio passing on D-PRS it heard). Ours comes from [position].
+// radio passing on D-PRS it heard). Ours is the live GPS fix ([gps]) when
+// fresh, else [position].
+const FIX_FRESH_MS = 120000;
+const gpsFresh = () => !!(S.gps && S.gps.fix && Date.now() - S.gps.fix.at <= FIX_FRESH_MS);
+
+function gpsWords() {
+  const g = S.gps;
+  if (!g) return null;
+  if (g.state === 'fix' && gpsFresh()) return `GPS ${fmtPos(g.fix.lat, g.fix.lon)}`;
+  if (g.state === 'down') return `GPS: ${g.why}`;
+  return `GPS: no fix${g.why ? ` (${g.why})` : ''}`;
+}
+
 function positionControls() {
-  const mine = S.ownPosition;
-  if (!mine) {
+  if (!S.ownPosition && !S.gps) {
     return h('span', { class: 'muted', style: 'margin-left:auto' },
-      'To send your position, add [position] with lat and lon to your configuration file.');
+      'To send your position, add [position] or [gps] to your configuration file.');
   }
   const ports = S.ports.filter((p) => p.kind === 'serial' || p.kind === 'ratflector');
   const via = h('select', { class: 'field', 'aria-label': 'Port for your position' },
     ...ports.map((p) => h('option', { value: p.id }, p.name)));
   const note = h('span', { class: 'muted', role: 'status' }, S.posNote);
+  const gps = gpsWords();
+  const live = gpsFresh();
+  const mine = live ? S.gps.fix : S.ownPosition;
   const btn = h('button', {
     class: 'btn',
-    title: `Sends ${fmtPos(mine.lat, mine.lon)}${mine.comment ? `, "${mine.comment}"` : ''} to everyone (D-PRS)`,
+    disabled: !mine,
+    title: mine
+      ? `Sends ${fmtPos(mine.lat, mine.lon)} (${live ? 'live GPS' : 'from [position]'}) to everyone as D-PRS`
+      : 'No GPS fix and no [position] to send',
     onclick: async () => {
       btn.disabled = true;
       try {
-        await Engine.call('stations.sendPosition', { portId: via.value });
-        S.posNote = `Sent to everyone on ${via.value} at ${hms(Date.now())}.`;
+        const r = await Engine.call('stations.sendPosition', { portId: via.value });
+        S.posNote = `Sent ${r.source === 'gps' ? 'the GPS position' : 'your position'} to everyone on ${via.value} at ${hms(Date.now())}.`;
       } catch (e) {
         S.posNote = e.message;
       } finally {
-        note.textContent = S.posNote;
         btn.disabled = false;
+        note.textContent = S.posNote;
       }
     },
   }, 'Send my position');
-  return h('span', { style: 'margin-left:auto; display:flex; gap:var(--s3); align-items:center' },
-    note, ports.length > 1 ? via : null, btn);
+  return h('span', { style: 'margin-left:auto; display:flex; gap:var(--s4); align-items:center; min-width:0' },
+    note,
+    gps ? h('span', { class: S.gps.state === 'down' ? 'error-text' : 'muted', title: `${S.gps.source}${S.gps.beaconMin ? `. Sends automatically every ${S.gps.beaconMin} min after moving 200 m.` : ''}` }, gps) : null,
+    ports.length > 1 ? via : null, btn);
+}
+
+// This station's own row: the live fix, or [position].
+function ownRow() {
+  const live = gpsFresh();
+  const p = live ? S.gps.fix : S.ownPosition;
+  if (!p && !S.gps) return null;
+  return h('tr', {}, h('td', { class: 'call' }, `${S.me} (this station)`),
+    h('td', {}, live ? `GPS ${ago(S.gps.fix.at)} ago` : ''), h('td', {}, 'Aether DV'),
+    h('td', {}, p ? fmtPos(p.lat, p.lon) : 'No GPS fix'),
+    h('td', {}, (S.gps && S.gps.comment) || (S.ownPosition && S.ownPosition.comment) || ''));
 }
 
 function renderStations(main) {
   const rows = [...S.stations.values()].sort((a, b) => (b.lastHeard || 0) - (a.lastHeard || 0));
   main.replaceChildren(h('div', { class: 'xfer', style: 'grid-template-rows: 44px 1fr' },
     h('div', { class: 'pane-head' }, h('h1', {}, 'Stations'), positionControls()),
-    h('div', { class: 'tablewrap' }, rows.length ? h('table', { class: 'grid' },
+    h('div', { class: 'tablewrap' }, rows.length || ownRow() ? h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, ...['Callsign', 'Last heard', 'Software', 'Position', 'Comment'].map((c) => h('th', { scope: 'col' }, c)))),
-      h('tbody', {}, ...rows.map((s) => {
+      h('tbody', {}, ownRow(), ...rows.map((s) => {
         const pos = S.positions.get(s.callsign);
         return h('tr', {}, h('td', { class: 'call' }, s.callsign), h('td', {}, s.lastHeard ? `${ago(s.lastHeard)} ago` : ''),
           h('td', {}, s.software || ''), h('td', {}, pos ? fmtPos(pos.lat, pos.lon) : ''), h('td', {}, pos ? pos.comment || '' : ''));
