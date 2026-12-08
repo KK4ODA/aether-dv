@@ -185,3 +185,11 @@ Chat lines stay **Queued** during such a wait: a line shows as sent only after t
 **Next:** with CI-V Transceive OFF (as the radio guide says), the same test through W4DOC C, then the same test on simplex. Watch the radio's RX indicator and S-meter while it waits.
 
 **Fixed in 0.3.14:** `chat.history` now carries the receipt state, so reloading the chat (switching tabs) no longer turns **Waiting for receipt** or **No receipt** into plain **Transmitted**.
+
+## 2026-12-08: the wait is in the PC, not the radio (0.3.14)
+
+Same test with `dtr = true` and `rts = true`: one 264-byte burst in 2 overs took 133.6 s from hand-off to the end of the write, with only 0.4 s of XOFF. Raising DTR and RTS changed nothing.
+
+The bytes waited in Aether DV, not in the radio. Up to 0.3.14 the serial port had a reader thread and a writer thread on one handle. serialport opens a Windows COM port for synchronous I/O, and Windows runs one call at a time on such a handle, even on a duplicate. The reader started a new read the moment the last one ended, so the writer could wait minutes for its turn. When the bytes did get through, the radio keyed at once, as it did on text pasted from PuTTY. The CI-V port has always used one thread, and it never waited. wezterm's serial code and kioto-serial describe the same Windows behaviour. Linux and macOS do not serialize these calls, which is why the pseudo-terminal tests never showed it. The holds of up to 38 s on WX4GPB C in F1 and the "radio held data on USB (B)" row above are the same fault.
+
+**Fixed in 0.3.15:** one thread owns the data port and takes turns: it reads for at most 10 ms, then writes whatever is waiting. A write now starts within 10 ms of hand-off.
