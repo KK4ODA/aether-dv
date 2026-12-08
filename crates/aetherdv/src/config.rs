@@ -34,6 +34,7 @@
 //! piece_bytes = 180                 # optional; most bytes per over (slow: default 180; fast: no limit unless set)
 //! link = "ecc"                      # ecc (default) | drats, see below
 //! chat_sends = 1                    # 0 (no receipts) to 3; most sends of a chat line
+//! rts = true                        # optional; raise RTS on open (dtr likewise; Windows leaves both low)
 //!
 //! [port.route]                      # optional; without it the port is direct (simplex)
 //! via = "repeater"                  # direct | repeater
@@ -280,6 +281,16 @@ pub enum PortConfig {
         /// 1 (default) to 3. 0 asks for no receipts.
         #[serde(default = "default_chat_sends")]
         chat_sends: u32,
+        /// Raise DTR when the port opens. Default: on for Kenwood
+        /// profiles, off otherwise. Linux and macOS raise it anyway.
+        #[serde(default)]
+        dtr: Option<bool>,
+        /// Raise RTS when the port opens (default off). Linux and macOS
+        /// raise it anyway. On Windows the IC-9700 took data from Aether DV
+        /// only after long waits with both lines low, and at once from
+        /// PuTTY, which raises both (2026-12-08).
+        #[serde(default)]
+        rts: Option<bool>,
         /// Optional CI-V control channel to the same radio (`[port.civ]`).
         civ: Option<CivConfig>,
         /// How this radio reaches other stations (`[port.route]`).
@@ -504,6 +515,22 @@ mod tests {
         assert!(
             matches!(&c.ports[1], PortConfig::Serial { baud: 9600, mode, .. } if mode == "slow")
         );
+    }
+
+    #[test]
+    fn serial_lines_default_to_the_profile_and_can_be_raised() {
+        let port = |extra: &str| {
+            let c = Config::parse(&format!(
+                "callsign = \"KK4ODA\"\n[[port]]\nkind = \"serial\"\nname = \"IC-9700\"\npath = \"COM5\"\nprofile = \"icom-ic9700\"\n{extra}"
+            ))
+            .unwrap();
+            match &c.ports[0] {
+                PortConfig::Serial { dtr, rts, .. } => (*dtr, *rts),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(port(""), (None, None));
+        assert_eq!(port("dtr = true\nrts = true\n"), (Some(true), Some(true)));
     }
 
     #[test]

@@ -586,8 +586,12 @@ pub struct SerialParams {
     /// Raise DTR when the port opens. Kenwood radios stay silent without
     /// it (TH-D75, macrats). Linux and macOS raise DTR on open anyway;
     /// Windows leaves it off unless asked. Not for Icom radios, whose USB
-    /// SEND / keying settings can put PTT or CW on DTR.
+    /// SEND / keying settings can put PTT or CW on DTR. `dtr` in the
+    /// port's configuration overrides this.
     pub dtr: bool,
+    /// Raise RTS when the port opens (`rts` in the configuration). Windows
+    /// leaves it off unless asked.
+    pub rts: bool,
 }
 
 /// Whether a radio profile needs DTR raised on open ([`SerialParams::dtr`]).
@@ -876,7 +880,7 @@ pub async fn run_serial(
     loop {
         // SM-1: Opening. Exclusive open; nothing is written on open.
         let path = p.path.clone();
-        let (baud, soft, dtr) = (p.baud, p.software_flow, p.dtr);
+        let (baud, soft, dtr, rts) = (p.baud, p.software_flow, p.dtr, p.rts);
         let opened = tokio::task::spawn_blocking(move || {
             let b = serialport::new(&path, baud)
                 .timeout(Duration::from_millis(100))
@@ -885,7 +889,11 @@ pub async fn run_serial(
                 } else {
                     serialport::FlowControl::None
                 });
-            if dtr { b.dtr_on_open(true) } else { b }.open()
+            let mut port = if dtr { b.dtr_on_open(true) } else { b }.open()?;
+            if rts {
+                port.write_request_to_send(true)?;
+            }
+            Ok::<_, serialport::Error>(port)
         })
         .await
         .expect("open task");

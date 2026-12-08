@@ -1410,6 +1410,8 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 piece_bytes,
                 link,
                 profile,
+                dtr,
+                rts,
                 ..
             } => {
                 let r = route_now.clone();
@@ -1446,7 +1448,8 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                         .is_open(),
                     preflight: civ_capable && r.scope != crate::route::Scope::Direct,
                     link: LinkMode::parse(&link).unwrap_or(LinkMode::Ecc),
-                    dtr: crate::ports::wants_dtr(&profile),
+                    dtr: dtr.unwrap_or_else(|| crate::ports::wants_dtr(&profile)),
+                    rts: rts.unwrap_or(false),
                 };
                 tokio::spawn(run_serial(params, rx, evt_tx.clone()));
             }
