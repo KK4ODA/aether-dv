@@ -190,6 +190,8 @@ struct PortState {
     link: Option<repeater::RadioLink>,
     /// Most bytes per over on DV slow data (`None`: no limit or not slow).
     piece_bytes: Option<usize>,
+    /// The same from the configuration file, before any change in the app.
+    piece_bytes_config: Option<usize>,
     /// How frames go on the air (radio ports only).
     link_mode: Option<LinkMode>,
     /// Most transmissions of a chat line that asks for a receipt; 0 asks
@@ -665,7 +667,7 @@ impl Engine {
                 let mut v: Vec<Value> = self
                     .ports
                     .iter()
-                    .map(|(name, p)| json!({ "id": name, "name": name, "kind": p.kind, "pathKind": p.path_kind, "state": p.state, "detail": p.detail, "civ": p.civ.is_some(), "radioFastData": p.radio_fast, "pieceBytes": p.piece_bytes, "link": p.link_mode.map(LinkMode::as_str), "chatSends": p.link_mode.map(|_| p.chat_sends), "route": self.route_json(name), "channel": self.channel_json(name) }))
+                    .map(|(name, p)| json!({ "id": name, "name": name, "kind": p.kind, "pathKind": p.path_kind, "state": p.state, "detail": p.detail, "civ": p.civ.is_some(), "radioFastData": p.radio_fast, "pieceBytes": p.piece_bytes, "pieceBytesConfig": p.piece_bytes_config, "link": p.link_mode.map(LinkMode::as_str), "chatSends": p.link_mode.map(|_| p.chat_sends), "route": self.route_json(name), "channel": self.channel_json(name) }))
                     .collect();
                 v.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
                 let _ = r.send(Ok(Value::Array(v)));
@@ -1508,6 +1510,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 radio_fast: None,
                 link,
                 piece_bytes,
+                piece_bytes_config: piece_bytes,
                 link_mode,
                 chat_sends,
             },
