@@ -16,6 +16,8 @@
 //! comment = "EOC"
 //! symbol = "/-"
 //!
+//! # [position] and [gps] can also be set in the app (My position); those
+//! # settings are used until these sections change in this file.
 //! [gps]                            # optional; a live position instead of [position]
 //! serial = "COM9"                  # a USB or serial GPS (NMEA); baud = 4800 (default) or 9600
 //! # Or one of these, from a phone app such as GPS2IP (see docs/gps.md):
@@ -59,7 +61,7 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -229,7 +231,7 @@ fn default_civ_baud() -> u32 {
     19200
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PositionConfig {
     pub lat: f64,
@@ -245,7 +247,7 @@ pub struct PositionConfig {
 /// Where this station's live position comes from: a serial NMEA receiver,
 /// or a phone app such as GPS2IP over the network. Exactly one of
 /// `serial`, `tcp`, `listen`, `udp` and `websocket`.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GpsConfig {
     pub serial: Option<String>,
@@ -272,7 +274,7 @@ pub struct GpsConfig {
 }
 
 /// A port number (`11123`), or a string: `"11123"` or `"address:port"`.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum Listen {
     Port(u16),
@@ -313,7 +315,43 @@ pub enum GpsSource {
     WebSocket(SocketAddr),
 }
 
+impl PositionConfig {
+    /// Why the section is wrong, if it is.
+    pub fn check(&self) -> Result<(), String> {
+        if !(-90.0..=90.0).contains(&self.lat) || !(-180.0..=180.0).contains(&self.lon) {
+            return Err("lat/lon out of range".into());
+        }
+        if self.symbol.chars().count() != 2 {
+            return Err("symbol must be 2 characters (table + code)".into());
+        }
+        Ok(())
+    }
+}
+
 impl GpsConfig {
+    /// Why the section is wrong, if it is; `ports` are the port names.
+    pub fn check(&self, ports: &[&str]) -> Result<(), String> {
+        self.mode()?;
+        if self.symbol.chars().count() != 2 {
+            return Err("symbol must be 2 characters (table + code)".into());
+        }
+        if let Some(m) = self.beacon_min {
+            if !(1..=1440).contains(&m) {
+                return Err("beacon_min must be 1 to 1440".into());
+            }
+            match &self.port {
+                Some(p) if !ports.contains(&p.as_str()) => {
+                    return Err(format!("port '{p}' is not a configured port"));
+                }
+                None if ports.len() != 1 => {
+                    return Err("beacon_min needs port = the port to send on".into());
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Where to read from, or why the section is wrong.
     pub fn mode(&self) -> Result<GpsSource, String> {
         let set = [
@@ -535,39 +573,13 @@ impl Config {
             return Err(ConfigError::Invalid("port names must be unique".into()));
         }
         if let Some(p) = &c.position {
-            if !(-90.0..=90.0).contains(&p.lat) || !(-180.0..=180.0).contains(&p.lon) {
-                return Err(ConfigError::Invalid(
-                    "position: lat/lon out of range".into(),
-                ));
-            }
-            if p.symbol.chars().count() != 2 {
-                return Err(ConfigError::Invalid(
-                    "position: symbol must be 2 characters (table + code)".into(),
-                ));
-            }
+            p.check()
+                .map_err(|m| ConfigError::Invalid(format!("position: {m}")))?;
         }
         if let Some(g) = &c.gps {
-            let bad = |m: &str| Err(ConfigError::Invalid(format!("gps: {m}")));
-            if let Err(m) = g.mode() {
-                return bad(&m);
-            }
-            if g.symbol.chars().count() != 2 {
-                return bad("symbol must be 2 characters (table + code)");
-            }
-            if let Some(m) = g.beacon_min {
-                if !(1..=1440).contains(&m) {
-                    return bad("beacon_min must be 1 to 1440");
-                }
-                match &g.port {
-                    Some(p) if !c.ports.iter().any(|x| x.name() == p) => {
-                        return bad(&format!("port '{p}' is not a configured port"));
-                    }
-                    None if c.ports.len() != 1 => {
-                        return bad("beacon_min needs port = the port to send on");
-                    }
-                    _ => {}
-                }
-            }
+            let names: Vec<&str> = c.ports.iter().map(PortConfig::name).collect();
+            g.check(&names)
+                .map_err(|m| ConfigError::Invalid(format!("gps: {m}")))?;
         }
         if !(5..=600).contains(&c.receipt_wait_s) {
             return Err(ConfigError::Invalid(

@@ -448,6 +448,17 @@ async fn session(
                 }
                 Err(e) => Err(e),
             },
+            "position.settings" => {
+                ask(&engine, |reply| Cmd::Position(PosCmd::Settings, reply)).await
+            }
+            "position.reset" => ask(&engine, |reply| Cmd::Position(PosCmd::Reset, reply)).await,
+            "position.configure" => {
+                let c = PosCmd::Configure {
+                    gps: params.get("gps").cloned().unwrap_or(Value::Null),
+                    position: params.get("position").cloned().unwrap_or(Value::Null),
+                };
+                ask(&engine, |reply| Cmd::Position(c, reply)).await
+            }
             "diag.captureStart" | "diag.captureStop" | "diag.events" | "diag.supportBundle"
             | "diag.testStart" | "diag.testMark" | "diag.testFinish" | "diag.testStatus" => {
                 let c = match method.as_str() {

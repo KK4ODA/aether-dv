@@ -413,6 +413,12 @@ function onEvent(topic, d) {
     case 'gps.status':
       S.gps = d;
       break;
+    case 'position.settings':
+      // The event leaves out this computer's addresses and serial ports.
+      S.posSettings = { ...(S.posSettings || {}), ...d };
+      S.ownPosition = d.position ? { lat: d.position.lat, lon: d.position.lon, comment: d.position.comment } : null;
+      if (PosForm && !PosForm.dirty) PosForm = null;
+      break;
     case 'transfer.progress': {
       const prev = S.transfers.get(d.id);
       if (!prev || prev.state !== d.state) {
@@ -505,7 +511,7 @@ function renderAll() {
   renderRail();
   renderDrawer();
   const main = $('#main');
-  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, stations: renderStations, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics };
+  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, stations: renderStations, position: renderPosition, map: renderMap, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics };
   (views[S.view] || renderChat)(main);
   if (S.portOpen) renderPort();
 }
@@ -1878,8 +1884,9 @@ function gpsWords() {
 
 function positionControls() {
   if (!S.ownPosition && !S.gps) {
-    return h('span', { class: 'muted', style: 'margin-left:auto' },
-      'To send your position, add [position] or [gps] to your configuration file.');
+    return h('span', { style: 'margin-left:auto; display:flex; gap:var(--s4); align-items:center' },
+      h('span', { class: 'muted' }, 'No position set up yet.'),
+      h('a', { class: 'btn', href: '#position' }, 'Set up my position'));
   }
   const ports = S.ports.filter((p) => p.kind === 'serial' || p.kind === 'ratflector');
   const via = h('select', { class: 'field', 'aria-label': 'Port for your position' },
@@ -1978,10 +1985,10 @@ function myPosition() {
     item('Source', 'GPS fix ', agoSpan(f.at), g.device ? ` (${g.device})` : '', now);
   } else if (g) {
     const state = gpsWords().replace(/^GPS: /, '');
-    item('Source', fromConfig ? `[position] in the configuration file, because the GPS has ${f ? 'no fix now' : 'no fix'}` : `GPS: ${state}`);
+    item('Source', fromConfig ? `Fixed position, because the GPS has ${f ? 'no fix now' : 'no fix'} (${state})` : `GPS: ${state}`);
     if (f && !fromConfig) item('Last fix', agoSpan(f.at));
   } else {
-    item('Source', '[position] in the configuration file');
+    item('Source', 'Fixed position');
   }
   const sent = S.positions.get(S.me);
   item('Last sent', sent ? h('span', {}, `${hms(sent.receivedAt)} (`, agoSpan(sent.receivedAt), ')') : 'Not sent yet');
@@ -1989,7 +1996,8 @@ function myPosition() {
   const hint = !live && gpsSendTo();
   const down = g && !live && g.state === 'down';
   return h('section', { class: 'mypos', 'aria-label': 'My position' },
-    h('h2', {}, `${S.me} (this station)`),
+    h('div', { class: 'mypos-head' }, h('h2', {}, `${S.me} (this station)`),
+      S.view !== 'position' ? h('a', { class: 'btn quiet', href: '#position' }, 'Change settings') : null),
     h('dl', {}, ...items),
     down ? h('p', { class: 'error-text' }, g.why) : null,
     hint ? h('p', { class: 'muted' }, hint) : null);
@@ -2039,6 +2047,641 @@ function renderStations(main) {
         return h('tr', {}, h('td', { class: 'call' }, s.callsign), h('td', {}, s.lastHeard ? `${ago(s.lastHeard)} ago` : ''),
           h('td', {}, s.software || ''), h('td', {}, pos ? fmtPos(pos.lat, pos.lon) : ''), h('td', {}, pos ? pos.comment || '' : ''));
       }))) : h('p', { class: 'empty' }, 'No stations heard yet.'))));
+}
+
+// ---------------------------------------------------------------- position
+// Where this station's position comes from, set in the app. The engine
+// keeps these settings instead of the configuration file's [gps] and
+// [position] until those sections change in the file.
+
+const GPS2IP_METHODS = [
+  ['socket', 'Socket (recommended)'],
+  ['tcpclient', 'TCP Client'],
+  ['udp', 'UDP Client'],
+  ['multicast', 'UDP Push - Multicast'],
+  ['taip', 'TAIP UDP Server'],
+  ['websocket', 'WebSocket'],
+];
+
+const SYMBOLS = [
+  ['/>', 'Car'], ['/k', 'Pickup truck'], ['/v', 'Van'], ['/j', 'Jeep'], ['/R', 'Recreational vehicle'],
+  ['/u', 'Truck (18-wheeler)'], ['/U', 'Bus'], ['/b', 'Bicycle'], ['/[', 'Person on foot'],
+  ['/-', 'House'], ['/y', 'House with antenna'], ['/o', 'Emergency operations centre'],
+  ['/a', 'Ambulance'], ['/f', 'Fire truck'], ['/Y', 'Sailboat'], ['/s', 'Power boat'],
+];
+
+const AUTO_MIN = [0, 2, 5, 10, 15, 30, 60];
+const HOTSPOT_PHONE = '172.20.10.1';
+
+let PosForm = null; // { D, dirty, el, status, error, busy }
+
+async function loadPosSettings() {
+  S.posLoading = true;
+  try {
+    S.posSettings = await Engine.call('position.settings', {});
+    S.posError = '';
+  } catch (e) {
+    S.posError = e.message;
+  } finally {
+    S.posLoading = false;
+    render();
+  }
+}
+
+// A port number from a [gps] listen/udp/websocket value: 11123, "11123"
+// or "address:port".
+function portOf(v, dflt) {
+  if (v == null) return dflt;
+  const m = String(v).match(/(\d+)\s*$/);
+  return m ? Number(m[1]) : dflt;
+}
+
+// The form's draft from the settings in use.
+function posDraft(st) {
+  const g = st.gps;
+  const p = st.position;
+  const D = {
+    src: 'none', serial: '', baud: 4800, method: 'socket', phone: HOTSPOT_PHONE, port: 11123, group: '',
+    fixed: !!p, lat: p ? String(p.lat) : '', lon: p ? String(p.lon) : '',
+    symbol: (g && g.symbol) || (p && p.symbol) || '/>',
+    comment: (g && g.comment) || (p && p.comment !== 'Aether DV' ? p.comment : '') || '',
+    auto: (g && g.beacon_min) || 0,
+    autoPort: (g && g.port) || '',
+  };
+  if (!g) {
+    if (p && !(p.symbol)) D.symbol = '/-';
+    return D;
+  }
+  if (g.serial) Object.assign(D, { src: 'serial', serial: g.serial, baud: g.baud || 4800 });
+  else if (g.tcp) {
+    const i = g.tcp.lastIndexOf(':');
+    Object.assign(D, { src: 'phone', method: 'socket', phone: g.tcp.slice(0, i), port: Number(g.tcp.slice(i + 1)) });
+  } else if (g.listen != null) Object.assign(D, { src: 'phone', method: 'tcpclient', port: portOf(g.listen, 11123) });
+  else if (g.websocket != null) Object.assign(D, { src: 'phone', method: 'websocket', port: portOf(g.websocket, 11124) });
+  else if (g.udp != null) Object.assign(D, { src: 'phone', method: g.group ? 'multicast' : 'udp', port: portOf(g.udp, 11123), group: g.group || '' });
+  return D;
+}
+
+// The settings to send to the engine, or an error in words.
+function posFromDraft(D, ports) {
+  const num = (v) => Number(String(v).trim().replace(',', '.'));
+  let position = null;
+  if (D.fixed) {
+    const lat = num(D.lat);
+    const lon = num(D.lon);
+    if (String(D.lat).trim() === '' || !(lat >= -90 && lat <= 90)) return { error: 'Latitude must be a number from -90 to 90, such as 33.749 (south is negative).' };
+    if (String(D.lon).trim() === '' || !(lon >= -180 && lon <= 180)) return { error: 'Longitude must be a number from -180 to 180, such as -84.388 (west is negative).' };
+    position = { lat, lon, symbol: D.symbol, comment: D.comment.trim() || null };
+  }
+  let gps = null;
+  if (D.src === 'serial') {
+    if (!D.serial.trim()) return { error: 'Choose the GPS receiver\'s serial port.' };
+    gps = { serial: D.serial.trim(), baud: Number(D.baud) };
+  } else if (D.src === 'phone') {
+    const port = Number(D.port);
+    if (!(port >= 1 && port <= 65535)) return { error: 'The port must be a number from 1 to 65535, as GPS2IP shows it.' };
+    if (D.method === 'socket') {
+      if (!D.phone.trim()) return { error: 'Enter the phone\'s address, as GPS2IP shows it.' };
+      gps = { tcp: `${D.phone.trim()}:${port}` };
+    } else if (D.method === 'tcpclient') gps = { listen: port };
+    else if (D.method === 'websocket') gps = { websocket: port };
+    else if (D.method === 'multicast') {
+      if (!/^\s*2(2[4-9]|3\d)\.\d+\.\d+\.\d+\s*$/.test(D.group)) return { error: 'Enter the multicast group GPS2IP shows, such as 239.255.1.1.' };
+      gps = { udp: port, group: D.group.trim() };
+    } else gps = { udp: port };
+  }
+  if (gps) {
+    gps.symbol = D.symbol;
+    gps.comment = D.comment.trim() || null;
+    if (Number(D.auto) > 0) {
+      gps.beacon_min = Number(D.auto);
+      if (ports.length > 1) {
+        if (!D.autoPort) return { error: 'Choose the port for automatic sending.' };
+        gps.port = D.autoPort;
+      }
+    }
+  }
+  return { gps, position };
+}
+
+// What to set in GPS2IP for the chosen method, with this computer's
+// addresses where the phone sends to us.
+function gps2ipSteps(D, here) {
+  const addr = here.length ? here.join(' or ') : "this computer's address";
+  const net = 'Under Network selection, choose Hotspot when this computer is on the iPhone\'s hotspot, or Wifi IP when both are on the same Wi-Fi.';
+  switch (D.method) {
+    case 'socket':
+      return [`In GPS2IP, choose Socket and set its port to ${D.port}. ${net}`,
+        `On the iPhone's hotspot the phone is always ${HOTSPOT_PHONE}. On a shared Wi-Fi, enter the address GPS2IP shows.`];
+    case 'tcpclient':
+      return [`In GPS2IP, choose TCP Client. In its settings, enter address ${addr} and port ${D.port}. ${net}`];
+    case 'udp':
+      return [`In GPS2IP, choose UDP Client. In its settings, enter address ${addr} and port ${D.port}. ${net}`];
+    case 'taip':
+      return [`In GPS2IP, choose TAIP UDP Server. In its settings, enter address ${addr} and port ${D.port}. TAIP reports carry no altitude. ${net}`];
+    case 'multicast':
+      return [`In GPS2IP, choose UDP Push - Multicast, and enter here the group and port its settings show. ${net}`];
+    case 'websocket':
+      return [`In GPS2IP, choose WebSocket and enter the server ${here.length ? here.map((a) => `ws://${a}:${D.port}/`).join(' or ') : `ws://this computer's address:${D.port}/`}. ${net}`];
+    default:
+      return [];
+  }
+}
+
+function renderPosition(main) {
+  const st = S.posSettings;
+  if (!st || !st.serialPorts) {
+    if (!S.posLoading && !S.posError) loadPosSettings();
+    main.replaceChildren(h('div', { class: 'doc' }, h('div', { class: 'doc-head' }, h('h1', {}, 'My position')),
+      S.posError ? h('p', { class: 'error-text' }, S.posError) : h('p', { class: 'muted' }, 'Loading…')));
+    return;
+  }
+  if (PosForm && main.contains(PosForm.el)) {
+    // Only the live status changes; the form keeps what is being typed.
+    PosForm.status.replaceChildren(myPosition() || h('p', { class: 'muted' }, 'No position set up yet.'));
+    return;
+  }
+  PosForm = { D: posDraft(st), dirty: false, error: '', busy: false };
+  PosForm.status = h('div', { class: 'pos-status' }, myPosition() || h('p', { class: 'muted' }, 'No position set up yet.'));
+  const saved = S.posSaved && Date.now() - S.posSaved < 5000;
+  S.posSaved = 0;
+  PosForm.body = h('div', { class: 'posform' });
+  PosForm.el = h('div', { class: 'doc posview' },
+    h('div', { class: 'doc-head' }, h('h1', {}, 'My position'),
+      saved ? h('span', { class: 'ok-text', role: 'status' }, 'Saved. The engine uses these settings now.') : null),
+    PosForm.status, PosForm.body);
+  drawPosForm();
+  main.replaceChildren(PosForm.el);
+  main.scrollTop = 0;
+}
+
+// Builds the form from the draft; keeps focus on the same control.
+function drawPosForm() {
+  const F = PosForm;
+  const D = F.D;
+  const st = S.posSettings;
+  const focusId = document.activeElement && document.activeElement.id;
+  const set = (k, redraw) => (e) => {
+    D[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    F.dirty = true;
+    F.error = '';
+    if (redraw) drawPosForm();
+  };
+  const field = (id, label, control, hint) => h('div', { class: 'prow' },
+    h('label', { for: id }, label), h('div', { class: 'pctl' }, control, hint ? h('p', { class: 'muted hint' }, hint) : null));
+  const input = (id, k, attrs = {}) => h('input', { class: 'field', id, value: D[k], oninput: set(k), ...attrs });
+  const select = (id, k, opts, redraw) => h('select', { class: 'field', id, onchange: set(k, redraw) },
+    ...opts.map(([v, l]) => h('option', { value: v, selected: String(D[k]) === String(v) ? true : null }, l)));
+
+  const here = st.here || [];
+  const src = h('fieldset', {}, h('legend', {}, 'Live position'),
+    ...[['none', 'None'], ['serial', 'USB or serial GPS receiver'], ['phone', 'Phone app (GPS2IP) over Wi-Fi, hotspot or Bluetooth']].map(([v, l]) =>
+      h('label', { class: 'radio' }, h('input', { type: 'radio', name: 'pos-src', id: `pos-src-${v}`, value: v, checked: D.src === v ? true : null, onchange: set('src', true) }), ` ${l}`)));
+
+  const kids = [src];
+  if (D.src === 'serial') {
+    const known = (st.serialPorts || []).map((p) => {
+      const radio = (st.radioPaths || []).includes(p.name);
+      return h('option', { value: p.name }, `${p.what || 'Serial port'}${radio ? ' (used by a radio)' : ''}`);
+    });
+    kids.push(h('fieldset', {}, h('legend', {}, 'GPS receiver'),
+      field('pos-serial', 'Serial port', h('span', { class: 'inline' },
+        input('pos-serial', 'serial', { list: 'pos-serial-list', placeholder: 'COM9', autocomplete: 'off' }),
+        h('datalist', { id: 'pos-serial-list' }, ...known),
+        h('button', { class: 'btn quiet', type: 'button', onclick: refreshPosEnv }, 'Refresh list')),
+      known.length ? `Ports on this computer: ${(st.serialPorts || []).map((p) => p.name).join(', ')}.` : 'No serial ports found. Plug in the GPS, then click Refresh list.'),
+      field('pos-baud', 'Speed', select('pos-baud', 'baud', [[4800, '4800 baud (most GPS receivers)'], [9600, '9600 baud']]),
+        'If the status says "no data", try the other speed.')));
+  }
+  if (D.src === 'phone') {
+    const steps = gps2ipSteps(D, here);
+    const rows = [field('pos-method', 'GPS2IP connection method', select('pos-method', 'method', GPS2IP_METHODS, true))];
+    if (D.method === 'socket') {
+      rows.push(field('pos-phone', "Phone's address", h('span', { class: 'inline' }, input('pos-phone', 'phone', { placeholder: HOTSPOT_PHONE }),
+        h('button', { class: 'btn quiet', type: 'button', onclick: () => { D.phone = HOTSPOT_PHONE; F.dirty = true; drawPosForm(); } }, `iPhone hotspot (${HOTSPOT_PHONE})`))));
+    }
+    if (D.method === 'multicast') rows.push(field('pos-group', 'Multicast group', input('pos-group', 'group', { placeholder: '239.255.1.1' })));
+    rows.push(field('pos-port', 'Port', input('pos-port', 'port', { inputmode: 'numeric', style: 'max-width:110px' })));
+    const inbound = D.method !== 'socket';
+    kids.push(h('fieldset', {}, h('legend', {}, 'Phone app'), ...rows,
+      h('div', { class: 'steps' }, ...steps.map((t) => h('p', {}, t)),
+        inbound ? h('p', {}, 'Windows asks once whether aetherdv may accept connections. Allow it, also on public networks: a phone hotspot usually counts as public.') : null,
+        inbound ? h('p', { class: 'muted' }, `This computer's address${here.length > 1 ? 'es' : ''} now: ${here.join(', ') || 'unknown'}. `,
+          h('button', { class: 'btn quiet', type: 'button', onclick: refreshPosEnv }, 'Check again')) : null)));
+  }
+
+  kids.push(h('fieldset', {}, h('legend', {}, D.src === 'none' ? 'Fixed position' : 'Fixed position (used when the GPS has no fix)'),
+    h('label', { class: 'radio' }, h('input', { type: 'checkbox', id: 'pos-fixed', checked: D.fixed ? true : null, onchange: set('fixed', true) }), ' Use a fixed position'),
+    D.fixed ? field('pos-lat', 'Latitude', h('span', { class: 'inline' }, input('pos-lat', 'lat', { inputmode: 'decimal', placeholder: '33.749', style: 'max-width:140px' }),
+      gpsFresh() ? h('button', { class: 'btn quiet', type: 'button', onclick: () => { D.lat = S.gps.fix.lat.toFixed(5); D.lon = S.gps.fix.lon.toFixed(5); F.dirty = true; drawPosForm(); } }, 'Use the current GPS fix') : null),
+    'Decimal degrees; south is negative.') : null,
+    D.fixed ? field('pos-lon', 'Longitude', input('pos-lon', 'lon', { inputmode: 'decimal', placeholder: '-84.388', style: 'max-width:140px' }), 'West is negative.') : null));
+
+  const ports = st.ports || [];
+  const symOpts = SYMBOLS.some(([v]) => v === D.symbol) ? SYMBOLS : [...SYMBOLS, [D.symbol, `Other (${D.symbol})`]];
+  const sendRows = [
+    field('pos-symbol', 'Symbol on maps', select('pos-symbol', 'symbol', symOpts)),
+    field('pos-comment', 'Comment', input('pos-comment', 'comment', { placeholder: 'Mobile', maxlength: 40 }), 'Sent with the position, such as "Mobile" or "Fulton EOC".'),
+  ];
+  if (D.src !== 'none') {
+    sendRows.push(field('pos-auto', 'Send automatically', select('pos-auto', 'auto', AUTO_MIN.map((m) => [m, m ? `Every ${m} min, after moving 200 m` : 'Off (only when I click Send my position)']), true)));
+    if (Number(D.auto) > 0 && ports.length > 1) {
+      sendRows.push(field('pos-autoport', 'On port', select('pos-autoport', 'autoPort', [['', 'Choose a port'], ...ports.map((p) => [p, p])])));
+    }
+  }
+  kids.push(h('fieldset', {}, h('legend', {}, 'Sending'), ...sendRows));
+
+  const file = st.file || {};
+  const fileHas = [file.gps ? '[gps]' : null, file.position ? '[position]' : null].filter(Boolean);
+  const where = st.chosenInApp
+    ? `Saved in the app. These settings replace ${fileHas.length ? fileHas.join(' and ') : '[gps] and [position]'} in the configuration file until you change those sections in the file.`
+    : fileHas.length ? `Now using ${fileHas.join(' and ')} from the configuration file. Saving here replaces them.` : '';
+  kids.push(h('div', { class: 'pos-actions' },
+    h('button', { class: 'btn primary', type: 'button', id: 'pos-save', disabled: F.busy ? true : null, onclick: savePosition }, F.busy ? 'Saving…' : 'Save and use now'),
+    st.chosenInApp && fileHas.length ? h('button', { class: 'btn', type: 'button', onclick: resetPosition }, 'Use the configuration file instead') : null,
+    F.error ? h('p', { class: 'error-text', role: 'alert' }, F.error) : null,
+    where ? h('p', { class: 'muted' }, where) : null));
+
+  F.body.replaceChildren(...kids);
+  if (focusId) {
+    const el = document.getElementById(focusId);
+    if (el) el.focus();
+  }
+}
+
+// Look again for serial ports and this computer's addresses (after
+// plugging in a GPS or joining a hotspot), keeping the draft.
+async function refreshPosEnv() {
+  try {
+    const st = await Engine.call('position.settings', {});
+    Object.assign(S.posSettings, { here: st.here, serialPorts: st.serialPorts, radioPaths: st.radioPaths });
+  } catch (e) {
+    if (PosForm) PosForm.error = e.message;
+  }
+  if (PosForm) drawPosForm();
+}
+
+async function savePosition() {
+  const F = PosForm;
+  const out = posFromDraft(F.D, S.posSettings.ports || []);
+  if (out.error) {
+    F.error = out.error;
+    drawPosForm();
+    return;
+  }
+  F.busy = true;
+  drawPosForm();
+  try {
+    const st = await Engine.call('position.configure', { gps: out.gps, position: out.position });
+    S.posSettings = st;
+    PosForm = null;
+    S.posNote = '';
+    S.posSaved = Date.now();
+  } catch (e) {
+    F.busy = false;
+    F.error = e.message;
+    drawPosForm();
+    return;
+  }
+  render();
+}
+
+async function resetPosition() {
+  if (!window.confirm('Go back to [gps] and [position] in the configuration file? The settings saved in the app are removed.')) return;
+  try {
+    S.posSettings = await Engine.call('position.reset', {});
+    PosForm = null;
+  } catch (e) {
+    PosForm.error = e.message;
+    drawPosForm();
+    return;
+  }
+  render();
+}
+
+// ---------------------------------------------------------------- map
+// Positions heard, on a map drawn here so it works without internet:
+// grid squares, range rings around this station, distance and bearing.
+// A street map from openstreetmap.org can be shown under it, on request.
+
+const EARTH_M = 40075016.686; // circumference at the equator
+const MAP_MIN_K = 256; // whole world in 256 px
+const MAP_MAX_K = 256 * 2 ** 19;
+const OSM_TILES = 'https://tile.openstreetmap.org';
+
+const M = {
+  root: null, svg: null, list: null, wrap: null,
+  cx: 0.5, cy: 0.5, k: 0, // view centre (world units 0..1) and px per world unit
+  fitted: false, selected: null, drag: null,
+  tiles: (() => { try { return localStorage.getItem('aether.mapTiles') === '1'; } catch { return false; } })(),
+  // Miles where they are the custom, otherwise km; kept per computer.
+  units: (() => {
+    try {
+      const u = localStorage.getItem('aether.mapUnits');
+      if (u === 'mi' || u === 'km') return u;
+    } catch { /* not kept */ }
+    return /^en-(US|GB|LR|MM)$/.test(navigator.language || '') ? 'mi' : 'km';
+  })(),
+};
+const KM_PER = { km: 1, mi: 1.609344 };
+
+const mercX = (lon) => (lon + 180) / 360;
+const mercY = (lat) => {
+  const r = (Math.max(Math.min(lat, 85.05), -85.05) * Math.PI) / 180;
+  return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2;
+};
+const unmercX = (x) => x * 360 - 180;
+const unmercY = (y) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI;
+
+// Great-circle distance (km) and initial bearing (degrees).
+function distKm(a, b) {
+  const r = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * r;
+  const dLon = (b.lon - a.lon) * r;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(x)));
+}
+function bearingDeg(a, b) {
+  const r = Math.PI / 180;
+  const y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
+  const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
+  return ((Math.atan2(y, x) / r) + 360) % 360;
+}
+// A distance in the map's units (the other in its tooltip).
+function fmtUnits(km, units = M.units) {
+  const v = km / KM_PER[units];
+  return `${v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString()} ${units}`;
+}
+
+// This station's position now, and every other station's latest.
+function mapPoints() {
+  const live = gpsFresh();
+  const own = live ? S.gps.fix : (S.ownPosition || (S.gps && S.gps.fix) || null);
+  const others = [...S.positions.values()].filter((p) => p.callsign !== S.me && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+  return { own: own ? { lat: own.lat, lon: own.lon, live } : null, others };
+}
+
+function mapFit(w, hgt) {
+  const { own, others } = mapPoints();
+  const pts = [...(own ? [own] : []), ...others];
+  if (!pts.length) {
+    M.cx = 0.5; M.cy = 0.42; M.k = Math.max(MAP_MIN_K, w);
+    return;
+  }
+  const xs = pts.map((p) => mercX(p.lon));
+  const ys = pts.map((p) => mercY(p.lat));
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  M.cx = (x0 + x1) / 2;
+  M.cy = (y0 + y1) / 2;
+  // At least about 20 km across, so one station isn't shown at street level.
+  const minSpan = 20000 / (EARTH_M * Math.cos((unmercY(M.cy) * Math.PI) / 180));
+  const span = Math.max(x1 - x0, (y1 - y0) * (w / hgt), minSpan);
+  M.k = Math.min(Math.max((w - 120) / span, MAP_MIN_K), MAP_MAX_K);
+  M.fitted = true;
+}
+
+function mapZoom(f, px, py) {
+  const { w, h: hgt } = mapSize();
+  const ox = px == null ? w / 2 : px;
+  const oy = py == null ? hgt / 2 : py;
+  const wx = M.cx + (ox - w / 2) / M.k;
+  const wy = M.cy + (oy - hgt / 2) / M.k;
+  const k = Math.min(Math.max(M.k * f, MAP_MIN_K), MAP_MAX_K);
+  M.cx = wx - (ox - w / 2) / k;
+  M.cy = wy - (oy - hgt / 2) / k;
+  M.k = k;
+  drawMap();
+}
+
+function mapSize() {
+  const r = M.wrap ? M.wrap.getBoundingClientRect() : { width: 600, height: 400 };
+  return { w: Math.max(200, r.width), h: Math.max(160, r.height) };
+}
+
+const svgEl = (tag, attrs = {}, ...kids) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, v);
+  for (const c of kids) if (c != null) e.append(typeof c === 'string' ? document.createTextNode(c) : c);
+  return e;
+};
+
+function drawMap() {
+  if (!M.svg) return;
+  const { w, h: hgt } = mapSize();
+  if (!M.fitted) mapFit(w, hgt);
+  const sx = (x) => (x - M.cx) * M.k + w / 2;
+  const sy = (y) => (y - M.cy) * M.k + hgt / 2;
+  const px = (p) => [sx(mercX(p.lon)), sy(mercY(p.lat))];
+  M.svg.setAttribute('viewBox', `0 0 ${w} ${hgt}`);
+  M.svg.setAttribute('width', w);
+  M.svg.setAttribute('height', hgt);
+  const g = [];
+
+  // Street map tiles, when asked for.
+  if (M.tiles) {
+    const z = Math.min(19, Math.max(0, Math.round(Math.log2(M.k / 256))));
+    const n = 2 ** z;
+    const ts = M.k / n;
+    const tx0 = Math.floor((M.cx - w / 2 / M.k) * n);
+    const tx1 = Math.floor((M.cx + w / 2 / M.k) * n);
+    const ty0 = Math.max(0, Math.floor((M.cy - hgt / 2 / M.k) * n));
+    const ty1 = Math.min(n - 1, Math.floor((M.cy + hgt / 2 / M.k) * n));
+    const tiles = svgEl('g', { class: 'map-tiles' });
+    for (let tx = tx0; tx <= tx1; tx++) {
+      for (let ty = ty0; ty <= ty1; ty++) {
+        const wrapX = ((tx % n) + n) % n;
+        tiles.append(svgEl('image', { href: `${OSM_TILES}/${z}/${wrapX}/${ty}.png`, x: sx(tx / n), y: sy(ty / n), width: ts + 0.5, height: ts + 0.5 }));
+      }
+    }
+    g.push(tiles);
+  }
+
+  // Maidenhead grid: fields (20° x 10°), squares (2° x 1°) or subsquares
+  // (5' x 2.5'), the finest whose lines are at least 70 px apart.
+  const lonPx = M.k / 360;
+  const levels = [[20, 10, 2], [2, 1, 4], [1 / 12, 1 / 24, 6]];
+  let lv = levels[0];
+  for (const l of levels) if (l[0] * lonPx >= 70) lv = l;
+  const [dLon, dLat, chars] = lv;
+  const lonL = unmercX(M.cx - w / 2 / M.k);
+  const lonR = unmercX(M.cx + w / 2 / M.k);
+  const latT = unmercY(Math.max(0, M.cy - hgt / 2 / M.k));
+  const latB = unmercY(Math.min(1, M.cy + hgt / 2 / M.k));
+  const grid = svgEl('g', { class: 'map-grid' });
+  const lonStart = Math.floor((lonL + 180) / dLon) * dLon - 180;
+  const latStart = Math.floor((latB + 90) / dLat) * dLat - 90;
+  for (let lon = lonStart; lon <= lonR + 1e-9; lon += dLon) {
+    const x = sx(mercX(lon));
+    grid.append(svgEl('line', { x1: x, y1: 0, x2: x, y2: hgt }));
+  }
+  for (let lat = latStart; lat <= latT + 1e-9; lat += dLat) {
+    if (lat < -85 || lat > 85) continue;
+    const y = sy(mercY(lat));
+    grid.append(svgEl('line', { x1: 0, y1: y, x2: w, y2: y }));
+  }
+  const cellW = dLon * lonPx;
+  if (cellW >= 70) {
+    for (let lon = lonStart; lon <= lonR; lon += dLon) {
+      for (let lat = latStart; lat <= latT; lat += dLat) {
+        if (lat < -85 || lat + dLat > 85) continue;
+        // In the visible part of the cell, so every cell on screen is named.
+        const [l, r] = [sx(mercX(lon)), sx(mercX(lon + dLon))];
+        const [t, b] = [sy(mercY(lat + dLat)), sy(mercY(lat))];
+        const x = Math.max(l, 0) + 4;
+        const y = Math.max(t, 0) + 14;
+        if (x > r - 34 || y > b - 4 || x > w || y > hgt) continue;
+        grid.append(svgEl('text', { x, y }, gridSquare(lat + dLat / 2, lon + dLon / 2).slice(0, chars)));
+      }
+    }
+  }
+  g.push(grid);
+
+  const { own, others } = mapPoints();
+  // Range rings around this station.
+  if (own) {
+    const [ox, oy] = px(own);
+    const pxPerKm = (1000 / (EARTH_M * Math.cos((own.lat * Math.PI) / 180))) * M.k;
+    const maxR = Math.hypot(w, hgt) / 2;
+    const rings = svgEl('g', { class: 'map-rings' });
+    for (const v of [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000]) {
+      const r = v * KM_PER[M.units] * pxPerKm;
+      if (r < 45 || r > maxR) continue;
+      rings.append(svgEl('circle', { cx: ox, cy: oy, r }),
+        svgEl('text', { x: ox + r * 0.707 + 3, y: oy - r * 0.707 - 3 }, `${v} ${M.units}`));
+    }
+    g.push(rings);
+  }
+
+  // Stations: older than an hour are faded.
+  const marks = svgEl('g', { class: 'map-marks' });
+  const now = Date.now();
+  for (const p of others) {
+    const [x, y] = px(p);
+    if (x < -60 || x > w + 60 || y < -30 || y > hgt + 30) continue;
+    const old = now - p.receivedAt > 3600e3;
+    const sel = M.selected === p.callsign;
+    const tip = [`${p.callsign}, heard ${ago(p.receivedAt)} ago`, fmtPosFine(p.lat, p.lon), gridSquare(p.lat, p.lon),
+      own ? `${fmtUnits(distKm(own, p))}, ${Math.round(bearingDeg(own, p))}° from here` : '', p.comment || ''].filter(Boolean).join('\n');
+    marks.append(svgEl('g', { class: `map-st${old ? ' old' : ''}${sel ? ' sel' : ''}`, 'data-call': p.callsign },
+      svgEl('title', {}, tip),
+      svgEl('circle', { cx: x, cy: y, r: sel ? 7 : 5 }),
+      svgEl('text', { x: x + 9, y: y + 4 }, p.callsign)));
+  }
+  if (own) {
+    const [x, y] = px(own);
+    marks.append(svgEl('g', { class: `map-own${own.live ? ' live' : ''}` },
+      svgEl('title', {}, `${S.me} (this station)\n${fmtPosFine(own.lat, own.lon)}\n${gridSquare(own.lat, own.lon)}${own.live ? '\nLive GPS' : ''}`),
+      svgEl('rect', { x: x - 6, y: y - 6, width: 12, height: 12, transform: `rotate(45 ${x} ${y})` }),
+      svgEl('text', { x: x + 10, y: y + 4 }, S.me)));
+  }
+  g.push(marks);
+
+  // Scale bar, bottom left.
+  const midLat = unmercY(M.cy);
+  const mPerPx = (EARTH_M * Math.cos((midLat * Math.PI) / 180)) / M.k;
+  const nice = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
+  const unitM = KM_PER[M.units] * 1000;
+  const len = nice.find((v) => (v * unitM) / mPerPx >= 80) || nice[nice.length - 1];
+  const bar = (len * unitM) / mPerPx;
+  g.push(svgEl('g', { class: 'map-scale' },
+    svgEl('line', { x1: 12, y1: hgt - 14, x2: 12 + bar, y2: hgt - 14 }),
+    svgEl('text', { x: 12, y: hgt - 20 }, `${len} ${M.units}`)));
+
+  M.svg.replaceChildren(svgEl('rect', { class: 'map-bg', x: 0, y: 0, width: w, height: hgt }), ...g);
+  drawMapList(own, others);
+}
+
+function drawMapList(own, others) {
+  if (!M.list) return;
+  const rows = others.map((p) => ({ p, d: own ? distKm(own, p) : null }))
+    .sort((a, b) => (a.d != null && b.d != null ? a.d - b.d : b.p.receivedAt - a.p.receivedAt));
+  const pick = (p) => {
+    M.selected = p.callsign;
+    M.cx = mercX(p.lon);
+    M.cy = mercY(p.lat);
+    drawMap();
+  };
+  M.list.replaceChildren(rows.length
+    ? h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, ...['Callsign', own ? 'Distance' : null, own ? 'Bearing' : null, 'Heard'].filter(Boolean).map((c) => h('th', { scope: 'col' }, c)))),
+      h('tbody', {}, ...rows.map(({ p, d }) => h('tr', { class: M.selected === p.callsign ? 'sel' : null },
+        h('td', {}, h('button', { class: 'linkish call', type: 'button', title: `Show ${p.callsign} on the map${p.comment ? `: ${p.comment}` : ''}`, onclick: () => pick(p) }, p.callsign)),
+        own ? h('td', { title: fmtUnits(d, M.units === 'mi' ? 'km' : 'mi') }, fmtUnits(d)) : null,
+        own ? h('td', {}, `${Math.round(bearingDeg(own, p))}° ${COMPASS[Math.round(bearingDeg(own, p) / 22.5) % 16]}`) : null,
+        h('td', {}, agoSpan(p.receivedAt))))))
+    : h('p', { class: 'muted empty-note' }, 'No positions heard yet. Stations appear here when they send their position.'));
+}
+
+function renderMap(main) {
+  if (M.root && main.contains(M.root)) {
+    drawMap();
+    return;
+  }
+  const btn = (label, title, onclick) => h('button', { class: 'btn', type: 'button', title, 'aria-label': title, onclick }, label);
+  const tiles = h('label', { class: 'map-toggle', title: 'Loads map pictures from openstreetmap.org, which then sees the area you look at. Needs internet.' },
+    h('input', { type: 'checkbox', checked: M.tiles ? true : null, onchange: (e) => {
+      M.tiles = e.target.checked;
+      try { localStorage.setItem('aether.mapTiles', M.tiles ? '1' : '0'); } catch { /* not kept */ }
+      M.attr.hidden = !M.tiles;
+      drawMap();
+    } }), ' Street map (internet)');
+  M.svg = svgEl('svg', { class: 'map-svg', tabindex: 0, role: 'img', 'aria-label': 'Map of station positions. Drag to move, wheel or plus and minus to zoom.' });
+  M.wrap = h('div', { class: 'map-wrap' }, M.svg);
+  M.attr = h('div', { class: 'map-attr', hidden: M.tiles ? null : true }, 'Map © ',
+    h('a', { href: 'https://www.openstreetmap.org/copyright', onclick: (e) => { e.preventDefault(); openLink('https://www.openstreetmap.org/copyright'); } }, 'OpenStreetMap contributors'));
+  M.wrap.append(M.attr);
+  M.list = h('div', { class: 'map-list' });
+  M.root = h('div', { class: 'mapview' },
+    h('div', { class: 'pane-head' }, h('h1', {}, 'Map'),
+      h('span', { class: 'map-tools' },
+        tiles,
+        h('select', { class: 'field', 'aria-label': 'Distance units', onchange: (e) => {
+          M.units = e.target.value;
+          try { localStorage.setItem('aether.mapUnits', M.units); } catch { /* not kept */ }
+          drawMap();
+        } }, ...[['mi', 'Miles'], ['km', 'Kilometres']].map(([v, l]) => h('option', { value: v, selected: M.units === v ? true : null }, l))),
+        btn('Fit', 'Show every station', () => { M.fitted = false; drawMap(); }),
+        btn('+', 'Zoom in', () => mapZoom(2)),
+        btn('−', 'Zoom out', () => mapZoom(0.5)))),
+    h('div', { class: 'map-body' }, M.wrap, M.list));
+  main.replaceChildren(M.root);
+
+  M.svg.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = M.svg.getBoundingClientRect();
+    mapZoom(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  M.svg.addEventListener('pointerdown', (e) => {
+    M.drag = { x: e.clientX, y: e.clientY, cx: M.cx, cy: M.cy };
+    M.svg.setPointerCapture(e.pointerId);
+  });
+  M.svg.addEventListener('pointermove', (e) => {
+    if (!M.drag) return;
+    M.cx = M.drag.cx - (e.clientX - M.drag.x) / M.k;
+    M.cy = M.drag.cy - (e.clientY - M.drag.y) / M.k;
+    drawMap();
+  });
+  const end = () => { M.drag = null; };
+  M.svg.addEventListener('pointerup', end);
+  M.svg.addEventListener('pointercancel', end);
+  M.svg.addEventListener('dblclick', (e) => {
+    const r = M.svg.getBoundingClientRect();
+    mapZoom(2, e.clientX - r.left, e.clientY - r.top);
+  });
+  M.svg.addEventListener('keydown', (e) => {
+    const step = 60 / M.k;
+    const keys = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (keys[e.key]) {
+      M.cx += keys[e.key][0];
+      M.cy += keys[e.key][1];
+      drawMap();
+    } else if (e.key === '+' || e.key === '=') mapZoom(2);
+    else if (e.key === '-') mapZoom(0.5);
+    else if (e.key === '0') { M.fitted = false; drawMap(); } else return;
+    e.preventDefault();
+  });
+  new ResizeObserver(() => drawMap()).observe(M.wrap);
+  drawMap();
 }
 
 // ---------------------------------------------------------------- diagnostics
@@ -2487,7 +3130,8 @@ function renderSounds(main) {
 // ---------------------------------------------------------------- routing
 function route() {
   const v = (location.hash || '#chat').slice(1);
-  S.view = ['chat', 'messages', 'transfers', 'stations', 'radios', 'sounds', 'diagnostics'].includes(v) ? v : 'chat';
+  S.view = ['chat', 'messages', 'transfers', 'stations', 'position', 'map', 'radios', 'sounds', 'diagnostics'].includes(v) ? v : 'chat';
+  if (S.view === 'position') PosForm = null; // fresh from the engine's settings
   if (S.view !== 'chat') $('#main').replaceChildren();
   if (S.view === 'messages' && S.connected) loadMessages().then(render);
   render();

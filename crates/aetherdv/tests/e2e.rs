@@ -1291,3 +1291,128 @@ async fn position_report_sent_by_one_engine_is_mapped_by_the_other() {
     .unwrap();
     assert_eq!(hist.as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn position_settings_chosen_in_the_app_apply_now_and_last_until_the_file_changes() {
+    use aetherdv::engine::PosCmd;
+    let srv = Server::start("127.0.0.1:0", ServerConfig::default())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let with_db = |extra: &str| {
+        let mut c = Config::parse(&format!(
+            "callsign = \"KK4ODA\"\n{extra}\n[[port]]\nkind = \"ratflector\"\nname = \"net\"\nhost = \"127.0.0.1\"\ntcp_port = {}\n",
+            srv.local_addr.port()
+        ))
+        .unwrap();
+        c.db = Some(dir.path().join("a.db"));
+        c
+    };
+    let settings = |h: &EngineHandle| {
+        let h = h.cmd.clone();
+        async move {
+            let (tx, rx) = oneshot::channel();
+            h.send(Cmd::Position(PosCmd::Settings, tx)).await.unwrap();
+            rx.await.unwrap().unwrap()
+        }
+    };
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+
+    let a = engine::start(&with_db("")).unwrap();
+    let mut ev = a.events.subscribe();
+    let s = settings(&a).await;
+    assert_eq!(
+        (s["gps"].clone(), s["chosenInApp"].clone()),
+        (Value::Null, json!(false))
+    );
+    assert!(s["serialPorts"].is_array() && s["here"].is_array());
+
+    // Two sources at once is refused, and nothing changes.
+    let bad = ask(&a, |reply| {
+        Cmd::Position(
+            PosCmd::Configure {
+                gps: json!({ "tcp": "h:1", "listen": 5 }),
+                position: Value::Null,
+            },
+            reply,
+        )
+    })
+    .await;
+    assert!(bad.unwrap_err().message.contains("exactly one"));
+
+    // The phone connects to us (GPS2IP TCP Client); a fix arrives at once.
+    let s = ask(&a, |reply| {
+        Cmd::Position(
+            PosCmd::Configure {
+                gps: json!({ "listen": format!("127.0.0.1:{port}"), "comment": "Truck", "beacon_min": null }),
+                position: json!({ "lat": 33.749, "lon": -84.388 }),
+            },
+            reply,
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(s["chosenInApp"], true);
+    assert_eq!(s["gps"]["symbol"], "/>");
+    wait_for(&mut ev, "waiting", |e| {
+        e.topic == "gps.status" && e.data["state"] == "waiting"
+    })
+    .await;
+    let body = "GPGGA,192412,3344.940,N,08423.280,W,1,08,1.0,312.4,M,-31.0,M,,";
+    let cs = body.bytes().fold(0u8, |a, b| a ^ b);
+    let mut phone = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut phone, format!("${body}*{cs:02X}\r\n").as_bytes())
+        .await
+        .unwrap();
+    let fix = wait_for(&mut ev, "fix", |e| {
+        e.topic == "gps.status" && e.data["state"] == "fix"
+    })
+    .await;
+    assert_eq!(fix.data["device"], "tcp from 127.0.0.1");
+    drop(phone);
+    drop(a);
+
+    // Kept across a restart with the same file.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let b = engine::start(&with_db("")).unwrap();
+    let s = settings(&b).await;
+    assert_eq!(s["chosenInApp"], true);
+    assert_eq!(s["gps"]["comment"], "Truck");
+    assert_eq!(s["position"]["lat"], 33.749);
+    drop(b);
+
+    // A changed [position] in the file wins, and the app's choice is gone.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let c = engine::start(&with_db("[position]\nlat = 34.0\nlon = -84.0")).unwrap();
+    let s = settings(&c).await;
+    assert_eq!(s["chosenInApp"], false);
+    assert_eq!(s["gps"], Value::Null);
+    assert_eq!(s["position"]["lat"], 34.0);
+
+    // Reset goes back to the file.
+    let s = ask(&c, |reply| {
+        Cmd::Position(
+            PosCmd::Configure {
+                gps: Value::Null,
+                position: json!({ "lat": 35.0, "lon": -83.0, "comment": "Camp" }),
+            },
+            reply,
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(s["position"]["comment"], "Camp");
+    let s = ask(&c, |reply| Cmd::Position(PosCmd::Reset, reply))
+        .await
+        .unwrap();
+    assert_eq!(
+        (s["chosenInApp"].clone(), s["position"]["lat"].clone()),
+        (json!(false), json!(34.0))
+    );
+}

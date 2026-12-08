@@ -138,7 +138,8 @@ pub enum Cmd {
     Message(MsgCmd, Reply<Value>),
     /// `diag.*`.
     Diag(DiagCmd, Reply<Value>),
-    /// Positions (`stations.positions`, `stations.sendPosition`).
+    /// Positions (`stations.positions`, `stations.sendPosition`,
+    /// `position.settings`, `position.configure`, `position.reset`).
     Position(PosCmd, Reply<Value>),
     /// `ports.readRadioMode` (`set: None`) / `ports.setRadioMode`.
     RadioMode {
@@ -374,6 +375,18 @@ struct Engine {
     /// Live position from `[gps]`, if configured.
     gps: Option<positions::GpsState>,
     own_position: Option<crate::config::PositionConfig>,
+    /// The running GPS reader; dropping it stops the reader.
+    gps_task: Option<crate::gps::GpsTask>,
+    /// Generation of the running reader; events of others are dropped.
+    gps_gen: u64,
+    gps_tx: crate::gps::GpsTx,
+    /// `[gps]` and `[position]` as the configuration file has them.
+    position_file: (
+        Option<crate::config::GpsConfig>,
+        Option<crate::config::PositionConfig>,
+    ),
+    /// Whether the position settings in use were chosen in the app.
+    position_in_app: bool,
     /// A radio test in progress (`diag.testStart`).
     test: Option<diag::TestSession>,
     /// Chat receipts between Aether DV stations (ADR-0011).
@@ -1560,11 +1573,17 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
             }),
         }).collect::<Vec<_>>(),
     });
+    let (gps_tx, mut gps_rx) = mpsc::channel::<(u64, crate::gps::GpsEvt)>(64);
     let mut engine = Engine {
         evt_tx: evt_tx.clone(),
         scanners: HashMap::new(),
-        gps: cfg.gps.clone().map(positions::GpsState::new),
-        own_position: cfg.position.clone(),
+        gps: None,
+        own_position: None,
+        gps_task: None,
+        gps_gen: 0,
+        gps_tx,
+        position_file: (cfg.gps.clone(), cfg.position.clone()),
+        position_in_app: false,
         test: None,
         capture_dir,
         config_summary,
@@ -1597,13 +1616,8 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
             }
         }
     }
-    let (gps_tx, mut gps_rx) = mpsc::channel::<crate::gps::GpsEvt>(64);
-    if let Some(g) = &cfg.gps {
-        engine.log("info", None, &format!("GPS: reading {}", g.source()));
-        crate::gps::spawn(g, gps_tx.clone());
-    }
+    engine.load_position_settings();
     tokio::spawn(async move {
-        let _gps_tx = gps_tx; // keeps gps_rx open without a GPS
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -1611,7 +1625,11 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 _ = tick.tick() => engine.tick().await,
                 Some(e) = evt_rx.recv() => engine.on_port_evt(e).await,
                 Some((port, e)) = civ_evt_rx.recv() => engine.on_civ_evt(port, e).await,
-                Some(e) = gps_rx.recv() => engine.on_gps(e),
+                Some((gen, e)) = gps_rx.recv() => {
+                    if gen == engine.gps_gen {
+                        engine.on_gps(e);
+                    }
+                }
                 c = cmd_rx.recv() => match c {
                     Some(c) => engine.on_cmd(c).await,
                     None => break,
