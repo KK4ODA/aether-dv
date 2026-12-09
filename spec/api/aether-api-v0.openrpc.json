@@ -259,6 +259,194 @@
       ]
     },
     {
+      "name": "ratflectors.add",
+      "summary": "Add a ratflector port, saved in the database and connected at once; it starts with the engine from then on. Ratflectors in the configuration file are not changed here (docs/ratflectors.md).",
+      "params": [
+        {
+          "name": "name",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "pattern": "^[A-Za-z0-9 ._-]+$"
+          }
+        },
+        {
+          "name": "host",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Host name or IP address, without http:// or a port"
+          }
+        },
+        {
+          "name": "tcpPort",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "default": 9000
+          }
+        },
+        {
+          "name": "password",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64,
+            "description": "Only if the ratflector requires a login; the user name sent is the station's call sign"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "errors": [
+        {
+          "code": -32602,
+          "message": "invalid parameters"
+        }
+      ],
+      "tags": [
+        {
+          "name": "ports"
+        }
+      ]
+    },
+    {
+      "name": "ratflectors.edit",
+      "summary": "Change a ratflector added in the app; it reconnects with the new settings, and its transfers in progress are cancelled. A ratflector from the configuration file cannot be edited here.",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "host",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Host name or IP address, without http:// or a port"
+          }
+        },
+        {
+          "name": "tcpPort",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "default": 9000
+          }
+        },
+        {
+          "name": "password",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64,
+            "description": "Absent: keep the password; null or empty: remove it"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "errors": [
+        {
+          "code": 1404,
+          "message": "not found"
+        },
+        {
+          "code": -32602,
+          "message": "invalid parameters"
+        }
+      ],
+      "tags": [
+        {
+          "name": "ports"
+        }
+      ]
+    },
+    {
+      "name": "ratflectors.remove",
+      "summary": "Remove a ratflector added in the app: its transfers are cancelled, chat lines still queued on it fail, and the connection closes.",
+      "params": [
+        {
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "errors": [
+        {
+          "code": 1404,
+          "message": "not found"
+        },
+        {
+          "code": -32602,
+          "message": "invalid parameters"
+        }
+      ],
+      "tags": [
+        {
+          "name": "ports"
+        }
+      ]
+    },
+    {
       "name": "ports.setPieceBytes",
       "summary": "Most bytes written per transmission on a DV slow data radio port (64-2048; default 180, what the bench radios always sent whole). Takes effect from the next burst; not saved by the engine.",
       "params": [
@@ -2917,6 +3105,25 @@
             "minimum": 0,
             "maximum": 3,
             "description": "Most transmissions of a chat line without a receipt (radio ports); 0 asks for no receipts"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "host:port of a ratflector port"
+          },
+          "login": {
+            "type": "boolean",
+            "description": "A ratflector port with a password set (the password is never returned)"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "file",
+              "app"
+            ],
+            "description": "Where the port is defined: the configuration file, or added in the app (ratflectors only)"
           }
         },
         "additionalProperties": false,
@@ -4408,6 +4615,15 @@
           }
         }
       }
+    },
+    "ports.changed": {
+      "schema": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/Port"
+        }
+      },
+      "description": "The port list changed (a ratflector was added, edited or removed); the payload is the new ports.list"
     }
   }
 }

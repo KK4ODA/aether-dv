@@ -26,6 +26,7 @@ mod diag;
 mod messages;
 mod positions;
 mod radio;
+mod ratflectors;
 mod receipts;
 mod recovery;
 mod repeater;
@@ -159,6 +160,33 @@ pub enum Cmd {
         id: String,
         reply: Reply<Value>,
     },
+    /// Add a ratflector port, stored in the database (docs/ratflectors.md).
+    RatflectorAdd {
+        rfl: RatflectorSpec,
+        reply: Reply<Value>,
+    },
+    /// Change a ratflector added in the app. `password`: `None` keeps it,
+    /// `Some(None)` removes it.
+    RatflectorEdit {
+        id: String,
+        host: String,
+        tcp_port: u16,
+        password: Option<Option<String>>,
+        reply: Reply<Value>,
+    },
+    RatflectorRemove {
+        id: String,
+        reply: Reply<Value>,
+    },
+}
+
+/// A ratflector to add in the app.
+#[derive(Debug, Clone)]
+pub struct RatflectorSpec {
+    pub name: String,
+    pub host: String,
+    pub tcp_port: u16,
+    pub password: Option<String>,
 }
 
 /// Largest file accepted by `transfers.sendFile` (legacy transfers of this
@@ -201,6 +229,12 @@ struct PortState {
     /// Most transmissions of a chat line that asks for a receipt; 0 asks
     /// for none (`chat_sends`, ADR-0011).
     chat_sends: u32,
+    /// `host:port` of a ratflector port.
+    address: Option<String>,
+    /// A ratflector port with a password set.
+    login: bool,
+    /// Added in the app (stored in the database), not in the configuration file.
+    from_app: bool,
 }
 
 fn unix_ms() -> i64 {
@@ -397,6 +431,8 @@ struct Engine {
     /// Work left unfinished by the previous run, picked up once the
     /// ports have had time to open.
     recovery: Option<recovery::Recovery>,
+    /// Ratflectors added in the app.
+    app_rfls: Vec<ratflectors::AppRatflector>,
 }
 
 impl Engine {
@@ -691,13 +727,25 @@ impl Engine {
                 })));
             }
             Cmd::Ports(r) => {
-                let mut v: Vec<Value> = self
-                    .ports
-                    .iter()
-                    .map(|(name, p)| json!({ "id": name, "name": name, "kind": p.kind, "pathKind": p.path_kind, "state": p.state, "detail": p.detail, "civ": p.civ.is_some(), "radioFastData": p.radio_fast, "pieceBytes": p.piece_bytes, "pieceBytesConfig": p.piece_bytes_config, "link": p.link_mode.map(LinkMode::as_str), "chatSends": p.link_mode.map(|_| p.chat_sends), "route": self.route_json(name), "channel": self.channel_json(name) }))
-                    .collect();
-                v.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-                let _ = r.send(Ok(Value::Array(v)));
+                let _ = r.send(Ok(self.ports_json()));
+            }
+            Cmd::RatflectorAdd { rfl, reply } => {
+                let res = self.ratflector_add(rfl).await;
+                let _ = reply.send(res);
+            }
+            Cmd::RatflectorEdit {
+                id,
+                host,
+                tcp_port,
+                password,
+                reply,
+            } => {
+                let res = self.ratflector_edit(&id, host, tcp_port, password).await;
+                let _ = reply.send(res);
+            }
+            Cmd::RatflectorRemove { id, reply } => {
+                let res = self.ratflector_remove(&id).await;
+                let _ = reply.send(res);
             }
             Cmd::ChatSend {
                 port,
@@ -983,6 +1031,17 @@ impl Engine {
                 let _ = reply.send(res);
             }
         }
+    }
+
+    /// Every port, sorted by name, as `ports.list` gives them.
+    fn ports_json(&self) -> Value {
+        let mut v: Vec<Value> = self
+            .ports
+            .iter()
+            .map(|(name, p)| json!({ "id": name, "name": name, "kind": p.kind, "pathKind": p.path_kind, "state": p.state, "detail": p.detail, "civ": p.civ.is_some(), "radioFastData": p.radio_fast, "pieceBytes": p.piece_bytes, "pieceBytesConfig": p.piece_bytes_config, "link": p.link_mode.map(LinkMode::as_str), "chatSends": p.link_mode.map(|_| p.chat_sends), "route": self.route_json(name), "channel": self.channel_json(name), "address": p.address, "login": p.login, "source": if p.from_app { "app" } else { "file" } }))
+            .collect();
+        v.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        Value::Array(v)
     }
 
     fn now(&self) -> u64 {
@@ -1556,6 +1615,20 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 piece_bytes_config: piece_bytes,
                 link_mode,
                 chat_sends,
+                address: match pc {
+                    PortConfig::Ratflector { host, tcp_port, .. } => {
+                        Some(ratflectors::address(host, *tcp_port))
+                    }
+                    _ => None,
+                },
+                login: matches!(
+                    pc,
+                    PortConfig::Ratflector {
+                        password: Some(_),
+                        ..
+                    }
+                ),
+                from_app: false,
             },
         );
     }
@@ -1617,7 +1690,9 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         rpc_job: 0,
         receipts: receipts::Receipts::new(cfg.receipt_wait_s),
         recovery: None,
+        app_rfls: Vec::new(),
     };
+    engine.open_app_ratflectors();
     for (port, note) in start_notes {
         engine.log("info", Some(&port), &note);
     }
