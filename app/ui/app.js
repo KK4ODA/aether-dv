@@ -779,6 +779,7 @@ const Shell = {
     this.state = 'checking';
     this.message = '';
     renderUpdate();
+    render(); // the Check for updates button shows "Checking…" until the answer comes
     try {
       this.update = await t.invoke('update_check');
       this.state = this.update ? 'available' : 'none';

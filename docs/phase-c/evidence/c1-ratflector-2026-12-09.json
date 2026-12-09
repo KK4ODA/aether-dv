@@ -1,0 +1,1563 @@
+{
+  "engine": "0.3.22",
+  "gapSecs": 3.0,
+  "pathKind": "internet",
+  "peer": "WD5EMA",
+  "port": "net",
+  "results": [
+    {
+      "goodputBps": null,
+      "medianSecs": 1.5599931,
+      "n": 50,
+      "ok": 50,
+      "p90Secs": 2.0988436,
+      "samples": [
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 2.0988436
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 2.0879566
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 0.7885096
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 0.7823954
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5337992
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.3085024
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 0.7839522
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5609695000000001
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.0470755
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5687653
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 2.0980082
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.3099762
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 2.1051199
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 2.3597937
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.8177995999999998
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5709948
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.0418574
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5432301000000002
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.3186843
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 2.0640314
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 0.7835258
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5708186
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.0379113
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.3169438
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5599931
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.7969022
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 0.7668384
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 0.7708616
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5841954
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5721645
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.843539
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.8251306
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.0719647
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.2965546
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 2.0867616
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 2.3373775
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.0494554
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 0.7959739
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.0373717
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5594372
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.3098758
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 2.3625653
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 2.0757522
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5597775
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5741974
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5688597
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5710129
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 1.5591317
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 0.7926252
+        },
+        {
+          "bytes": 0,
+          "detail": "Running D-RATS 0.4.2.dev8-gd0e7a39-dirty (Windows 10 (10, 0, 26300, 2, ''))",
+          "ok": true,
+          "secs": 2.3351268
+        }
+      ],
+      "test": "ping"
+    },
+    {
+      "goodputBps": null,
+      "medianSecs": 1.8212268,
+      "n": 50,
+      "ok": 50,
+      "p90Secs": 2.5721324,
+      "samples": [
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.6149668999999998
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.6083879
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.5425328
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.0583386
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.8208389
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.3629024
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.8365953
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.5717675
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.2899182
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.544378
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.3498581
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.3458413
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.0775821
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.0224543
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.3389021
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.6163626
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.3412466
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.8239929
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.3205051
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.2708249999999999
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.5759539999999999
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.5469581
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.8212268
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.3233115
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.2974363
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.5426666
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.8228388
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.7996908
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.5677212
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.6044896
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.5789467
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.3082406
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.8179186
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.8136098999999999
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.5651297
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.812859
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.0770869
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.2806338
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.5633157
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.8032422000000001
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.8424646
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.3442647
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.3142808000000001
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.2932739
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.8176667
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.0739492999999998
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.3379605
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 1.0421372
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.5721324
+        },
+        {
+          "bytes": 0,
+          "detail": "D-RATS 0.4.2.dev8-gd0e7a39-dirty",
+          "ok": true,
+          "secs": 2.6251894
+        }
+      ],
+      "test": "version"
+    },
+    {
+      "goodputBps": 139.94543939717508,
+      "medianSecs": 7.5125622,
+      "n": 50,
+      "ok": 50,
+      "p90Secs": 8.4153423,
+      "samples": [
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 8.2575434
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.9867113
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 5.6348466
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.6500347
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.8954221
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.7692076
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 8.6482066
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.6555684
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.7922606
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.0610312
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.4990475
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.8544899
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.3866408
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.7996739
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.8748818
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 8.8454522
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.8859917
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 8.0314027
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 8.4153423
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.2183975
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.5125622
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.8343988
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.3957394
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 8.6227686
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.9797093
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.3417183
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.2855385
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.8938255
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.5908778
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.8559347
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.0573924
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 5.9257419
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.7162568
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.763586
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.7775675
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.6251882
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 5.9536426
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.2336592
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.3112669
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 8.3675547
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.6611132
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.6125340999999995
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 5.6765199
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.2521746
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.9190049
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.6773396
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 8.4489859
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 6.7097176
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 9.3411693
+        },
+        {
+          "bytes": 1035,
+          "detail": "done retries=1 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 7.200469
+        }
+      ],
+      "test": "file1k"
+    },
+    {
+      "goodputBps": 692.5981513297976,
+      "medianSecs": 14.8292165,
+      "n": 50,
+      "ok": 50,
+      "p90Secs": 17.0049887,
+      "samples": [
+        {
+          "bytes": 10251,
+          "detail": "done retries=1 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 17.2831842
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.8012092
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.8292165
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.0322438
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.202490300000001
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 16.4376056
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.9948043
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.8030538
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 13.7319547
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 16.8390541
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.2245366
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.1283871
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.5307329
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.8007903
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 12.6703758
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.5359509
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.337527
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.152348
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=3 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 17.3813872
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.3640475
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 13.3751109
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.5712764
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.9356056
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.6463415
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 12.5504547
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=2 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 17.4944209
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=1 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.6296952
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 13.4304399
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=1 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 17.0049887
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 12.4743998
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 13.4634385
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 16.8224178
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 13.7071946
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 12.0936977
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.4725168
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 13.6300273
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.0509436
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.5134372
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.5639515
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.620406299999999
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.0452758
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=2 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 19.7490915
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 14.9510373
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.6222672
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 13.8110291
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 12.1210534
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=1 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 15.8660063
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 13.4616428
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=0 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 12.961026
+        },
+        {
+          "bytes": 10251,
+          "detail": "done retries=3 (all blocks acknowledged by the peer)",
+          "ok": true,
+          "secs": 18.0869533
+        }
+      ],
+      "test": "file10k"
+    },
+    {
+      "goodputBps": null,
+      "medianSecs": 7.6534674,
+      "n": 50,
+      "ok": 50,
+      "p90Secs": 8.774192,
+      "samples": [
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.9894746
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.6203749
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 6.8805278
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.9548948
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.6682812
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.4728461
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.1693752
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.2903444
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.9322833
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.175582
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.6650033
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 6.9494112
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.9753955
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.7968455
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 5.603794
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.7521749
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.9833773
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.3757481
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.1550312
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.4060934
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.9024033
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.0544777
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 6.5809048
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.35493
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.774192
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 6.0176182
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 6.1422755
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.9933268
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 5.8645782
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 10.0721158
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 6.4250229
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.1632873
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 9.5805957
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.267329
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.430329799999999
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.0268193
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.7250651
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 6.615331
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.955398
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.4921389
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.5105146000000005
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 6.9949508
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 6.8209173
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.2144224
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.0956255
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.1613877
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.6534674
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 7.0183975
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 6.7598474
+        },
+        {
+          "bytes": 0,
+          "detail": "handed_off",
+          "ok": true,
+          "secs": 8.601249
+        }
+      ],
+      "test": "form"
+    }
+  ],
+  "rounds": 50,
+  "startedAt": 1796785623134,
+  "tool": "aetherdv-bench",
+  "validationLevel": "Interoperability (via ratflector)"
+}
