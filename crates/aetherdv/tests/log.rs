@@ -178,7 +178,15 @@ async fn the_log_lists_the_traffic_in_order_and_saves_an_ics309() {
     .await;
     let end = now_ms() + 1;
 
-    let got = entries(&a, query(start - 1, end, None)).await;
+    // B runs Aether DV, so the file's receipt follows; wait for it.
+    let mut got = entries(&a, query(start - 1, end, None)).await;
+    for _ in 0..100 {
+        if got["rows"][2]["state"] == "delivered" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        got = entries(&a, query(start - 1, end, None)).await;
+    }
     assert_eq!(got["truncated"], false);
     let rows = got["rows"].as_array().unwrap();
     let summary: Vec<(&str, &str, &str, &str)> = rows
@@ -212,23 +220,30 @@ async fn the_log_lists_the_traffic_in_order_and_saves_an_ics309() {
         .as_str()
         .unwrap()
         .starts_with("File sitrep.txt ("));
-    assert_eq!(rows[2]["state"], "handed_off");
+    assert_eq!(rows[2]["state"], "delivered");
     assert_eq!(rows[3]["msgNo"], mid.as_str());
     assert_eq!(rows[3]["text"], "Need 40 cots");
     assert!(rows[..3].iter().all(|r| r["msgNo"].is_null()));
 
-    // The sender's side has the message going out.
-    let b_rows = entries(&b, query(start - 1, end, None)).await;
-    let out = b_rows["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["kind"] == "message")
-        .unwrap()
-        .clone();
+    // The sender's side has the message going out, and A's receipt.
+    let mut out = Value::Null;
+    for _ in 0..100 {
+        let b_rows = entries(&b, query(start - 1, end, None)).await;
+        out = b_rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["kind"] == "message")
+            .unwrap()
+            .clone();
+        if out["state"] == "delivered" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(
         (out["direction"].as_str(), out["state"].as_str()),
-        (Some("out"), Some("handed_off"))
+        (Some("out"), Some("delivered"))
     );
 
     // Filters: another port, a period before the traffic, a bad period.

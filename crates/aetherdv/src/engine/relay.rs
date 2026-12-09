@@ -83,6 +83,10 @@ pub(super) struct Relay {
     next_check: u64,
     /// Why each held message waits, so a reason is recorded once.
     held: HashMap<String, String>,
+    /// When a relayed transfer last failed (Unix ms): the message waits
+    /// until its next station is heard after that, so a station that is
+    /// down is not sent the message again on every check.
+    failed_at: HashMap<String, i64>,
 }
 
 /// The stations in a `dst`: `A;B;C`, upper case, blanks dropped.
@@ -408,7 +412,15 @@ impl Engine {
             .into_iter()
             .find(|(c, ..)| c.eq_ignore_ascii_case(&next))
             .and_then(|(_, at, _, port)| Some((at, port?)));
+        let failed_at = self.relay.failed_at.get(&m.id).copied();
         let port = match heard {
+            Some((at, _)) if failed_at.is_some_and(|f| at <= f) => {
+                self.relay_hold(
+                    &m,
+                    format!("the last try failed; waiting for {next} to be heard again"),
+                );
+                return;
+            }
             Some((at, port)) if unix_ms() - at < HEARD_MS && self.ports.contains_key(&port) => port,
             _ => {
                 self.relay_hold(&m, format!("waiting for {next} to be heard"));
@@ -484,15 +496,17 @@ impl Engine {
         }
     }
 
-    /// A relayed message's transfer failed: hold it for the next try.
-    /// Returns true if it was a relayed message.
-    /// Put a relayed message back in the queue and look at it soon.
+    /// Put a relayed message back in the queue and try it at once (the
+    /// operator's **Retry**).
     pub(super) fn relay_requeue(&mut self, id: &str, why: &str) {
+        self.relay.failed_at.remove(id);
         self.relay.held.insert(id.to_string(), why.to_string());
         self.message_state(id, "queued", Some("outbox"), Some(why), None);
         self.relay.next_check = 0;
     }
 
+    /// A relayed message's transfer failed: hold it until its next station
+    /// is heard again. Returns true if it was a relayed message.
     pub(super) fn relay_transfer_failed(&mut self, id: &str, reason: Option<&str>) -> bool {
         let Ok(Some(m)) = self.store.message(id) else {
             return false;
@@ -504,6 +518,7 @@ impl Engine {
             "the transfer failed ({}); it is tried again when the station is heard",
             reason.unwrap_or("no reason given")
         );
+        self.relay.failed_at.insert(m.id.clone(), unix_ms());
         self.relay.held.insert(m.id.clone(), why.clone());
         self.message_state(&m.id, "queued", None, Some(&why), None);
         true

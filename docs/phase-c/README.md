@@ -163,6 +163,7 @@ What the states mean:
 | `draft` | Being written; editable |
 | `queued` → `sending` | A form transfer to the station is open |
 | `handed_off` | Every block was acknowledged by the destination station. With D-RATS this is the best available evidence: it sends no delivery receipt, so Aether never shows `delivered` for a D-RATS peer (the database refuses it without end-to-end evidence). |
+| `delivered` | An Aether DV station stored the message and sent a receipt (ADR-0012). The event names the station and the time. |
 | `failed` | The station didn't accept or stopped acknowledging; the reason is shown. Retry with `msg-send`. |
 | `received` | Arrived in our inbox. Our callsign is appended to its path, as D-RATS does; a second copy (same message id) is not stored twice. |
 

@@ -103,6 +103,12 @@ C1 and C3–C4 need a D-RATS station and the owner's radios, and C6 needs the ha
 - Exit soak, not finished: a 6-hour run (seed 20261208) ran without a failure for 30 minutes (369 items accepted, 7 kills, 18 link faults) until its cloud container was stopped, before the final audit. The owner closed the soak for now (2026-12-09); the 6-hour run is left for a machine that stays up.
 - E1 and E2 are not started; they wait on D4 data.
 
+**Status 2026-12-09 (emcomm features, ahead of the Phase E order at the owner's request):**
+- Message and file receipts (ADR-0012), the part of E2 the owner asked for: an Aether DV station that stores an ICS-213 message or a file says so in one short frame (chat session types 0x42 and 0x43). Simulated; not yet on the bench or on air.
+- Store-and-forward relays, step R5 and part of R7 of design note 13 (§2.4): sender-written source routes, relay limits on radio ports, receipts through the relays. Simulated.
+- An ICS-309 Communications Log, part of E3. Simulated.
+- The hardware checks for all three are in `docs/bench-tests-emcomm.md`.
+
 ### Phase F — Ratflector server and release
 - F1 `aetherdv-rfd`: legacy-compatible (I against D-RATS 0.4.2 clients); loop suite passes; 200 simulated clients on a Raspberry Pi 4 at <30 % CPU; graceful restart.
 - F2 Packaging: MSI, DMG (signed and notarised), AppImage + deb + rpm, arm64/armv7 server builds; reproducible builds; signed update notifications; config and DB migrations tested across versions.

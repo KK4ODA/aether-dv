@@ -472,19 +472,26 @@ impl Engine {
             .map_err(internal)?
         {
             let incoming = m.message.state == "received";
+            // A message this station relayed for another.
+            let relayed = !incoming && !m.message.src.eq_ignore_ascii_case(me);
+            let subject = m
+                .message
+                .subject
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "(no subject)".into());
             out.push(Entry {
                 at: m.at,
                 kind: "message",
                 direction: if incoming { "in" } else { "out" },
                 from: m.message.src,
-                to: m.message.dst,
+                to: super::relay::describe_dst(&m.message.dst),
                 port: m.port_id,
                 msg_no: Some(m.message.mid),
-                text: m
-                    .message
-                    .subject
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| "(no subject)".into()),
+                text: if relayed {
+                    format!("Relayed: {subject}")
+                } else {
+                    subject
+                },
                 state: Some(m.message.state),
             });
         }
@@ -509,6 +516,7 @@ impl Engine {
                     format!("File {} ({size})", t.filename)
                 },
                 state: Some(match t.state.as_str() {
+                    "done" if send && t.receipt_at.is_some() => "delivered".into(),
                     "done" if send => "handed_off".into(),
                     "done" => "received".into(),
                     s => s.into(),

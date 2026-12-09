@@ -199,7 +199,7 @@ The entries come from the engine's record of traffic: chat lines, station status
 
 Choose the period under **Period**: **Today since midnight**, **Last 12 hours**, **Last 24 hours**, or **From and to** with a start and an end. **Port** shows one port's traffic, or **All ports**. **Include position reports** adds the position reports sent and received. In the first three periods, new traffic appears as it arrives. **Refresh** reads the list again.
 
-Each row shows the time, who sent it (**From**), who it was for (**To**), the message number of an ICS-213 message (**Msg #**), the text, and the port. The text is the chat line, the message subject, or the file name and size. For a file sent or received the D-RATS way, the size is the compressed size. A state follows the text when it is not the usual one, such as **Delivered**, **Handed off**, **Not sent yet**, or **Failed**.
+Each row shows the time, who sent it (**From**), who it was for (**To**), the message number of an ICS-213 message (**Msg #**), the text, and the port. The text is the chat line, the message subject, or the file name and size. For a file sent or received the D-RATS way, the size is the compressed size. A message this station relayed for another has `Relayed:` before its subject, the writer under **From**, and the addressee and relays under **To**, such as `W4DRS via W4DOC`. A state follows the text when it is not the usual one, such as **Delivered**, **Handed off**, **Not sent yet**, or **Failed**.
 
 The list holds the first 5000 entries of a period. With more, it says so; choose a shorter period.
 
@@ -448,7 +448,7 @@ aetherdv --config ic9700.toml
 aetherdv-cli --api 127.0.0.1:7373 --token-file PATH COMMAND
 ```
 
-Its commands include `ports`, `stations`, `send PORT DST TEXT`, `ping PORT CALL`, `send-file PORT CALL PATH`, `transfers`, `route PORT`, `bundle`, and `tail`. Run `aetherdv-cli` with no command for the full list.
+Its commands include `ports`, `stations`, `send PORT DST TEXT`, `ping PORT CALL`, `send-file PORT CALL PATH`, `transfers`, `route PORT`, `ics213 CALL SUBJECT MESSAGE`, `msg-send ID`, `msg-cancel ID`, `link PORT drats|ecc`, `relay [on|off]`, `bundle`, and `tail`. `relay` with no argument shows the relay settings; `relay on perHourRf=5` turns relaying on and sets a limit. Run `aetherdv-cli` with no command for the full list.
 
 `aetherdv-bench` runs scripted tests against one station through a running engine. Two more tools are built from the source and are not in the installer: `aetherdv-cap show FILE` decodes a capture file, and `aetherdv-rfd` is the ratflector server.
 

@@ -1459,7 +1459,9 @@ async function renderMessages(main) {
     delivery.replaceChildren(
       h('h2', {}, 'Delivery'),
       h('div', { class: 'verdict' }, h('span', { class: `st ${c}` }, w),
-        h('p', {}, m.state === 'handed_off' ? 'Every block was acknowledged by the station. An Aether DV station then says it stored the message, and the state becomes Delivered. D-RATS sends no receipt, so for a D-RATS station this is the strongest evidence available.' : firstUpper(m.stateReason || ''))),
+        h('p', {}, m.state !== 'handed_off' ? firstUpper(m.stateReason || '')
+          : m.dst && m.dst.includes(';') ? `Every block was acknowledged by the relay ${m.dst.split(';')[0]}. When ${dstWords(m.dst).split(' ')[0]} stores the message, its receipt comes back through the relays and the state becomes Delivered. A D-RATS station on the route sends no receipt.`
+          : 'Every block was acknowledged by the station. An Aether DV station then says it stored the message, and the state becomes Delivered. D-RATS sends no receipt, so for a D-RATS station this is the strongest evidence available.')),
       h('ol', { class: 'ladder' }, ...events.map((e) => h('li', { class: e.state === 'failed' ? 'fail' : 'done' },
         h('span', { class: 'what' }, (MSG_STATE[e.state] || [0, e.state])[1]),
         h('span', { class: 'when' }, hms(e.at)),
@@ -1512,7 +1514,7 @@ async function relayForm() {
     },
   },
     h('label', { class: 'c6 check' }, h('input', { type: 'checkbox', name: 'enabled', checked: R.enabled }), ' Relay messages for other stations'),
-    h('p', { class: 'c6 muted' }, 'When this is on, an ICS-213 routed through this station (for example W4DOC;W4DRS, sent to W4DOC) waits in the Outbox until its next station is heard, then goes on. With it off, such a message stays in the Inbox.'),
+    h('p', { class: 'c6 muted' }, `When this is on, an ICS-213 routed through this station (for example ${S.me};W4DRS, sent to ${S.me}) waits in the Outbox until its next station is heard, then goes on. With it off, such a message stays in the Inbox.`),
     num('maxRfBytes', 'Largest message on a radio port (bytes)', R.maxRfBytes, 512, 262144, 'Larger messages are relayed only over a ratflector.'),
     num('perHourRf', 'Messages per hour on radio ports', R.perHourRf, 1, 120, `${R.sentRfLastHour} sent in the last hour.`),
     num('holdHours', 'Hold for (hours)', R.holdHours, 1, 168, 'After this, a message still waiting is marked Expired.'),

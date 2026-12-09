@@ -241,7 +241,7 @@ impl Engine {
                     if i + 1 == route.len() {
                         "self-addressed messages are refused"
                     } else {
-                        "this station cannot relay its own message"
+                        "a relay must be another station; this station's own call sign is in the route"
                     },
                 ));
             }

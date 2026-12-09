@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use aether_rfd::server::{Server, ServerConfig};
 use aetherdv::config::Config;
-use aetherdv::engine::{self, ApiEvent, Cmd, EngineHandle, MsgCmd};
+use aetherdv::engine::{self, ApiEvent, Cmd, EngineHandle, LogCmd, LogQuery, MsgCmd};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, oneshot};
 use tokio::time::timeout;
@@ -235,6 +235,32 @@ async fn a_relay_holds_a_message_until_the_addressee_is_heard_and_the_receipt_co
     );
     let rm = msg(&r, MsgCmd::Get { id: rid.clone() }).await.unwrap();
     assert_eq!(rm["folder"], "sent");
+
+    // The relay's ICS-309 shows what it carried and for whom.
+    let log = ask(&r, |reply| {
+        Cmd::Log(
+            LogCmd::Entries(LogQuery {
+                from: 0,
+                to: i64::MAX,
+                port: None,
+                positions: false,
+            }),
+            reply,
+        )
+    })
+    .await
+    .unwrap();
+    let row = log["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["kind"] == "message")
+        .expect("a message row")
+        .clone();
+    assert_eq!(row["from"], "KK4ODA");
+    assert_eq!(row["to"], "W4DRS via W4DOC");
+    assert_eq!(row["text"], "Relayed: Cots for the school");
+    assert_eq!(row["state"], "delivered");
 }
 
 #[tokio::test]
