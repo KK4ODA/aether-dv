@@ -25,6 +25,7 @@ pub mod favorites;
 pub mod gps;
 pub mod inbox;
 pub mod ports;
+pub mod profile;
 pub mod route;
 pub mod station;
 pub mod xfer;

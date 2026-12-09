@@ -256,6 +256,73 @@ fn engine_start(
     }
 }
 
+// ---- profiles (design note 14 §1) ------------------------------------------
+
+/// The folder profiles are kept in unless the operator chooses another.
+#[tauri::command]
+fn profiles_dir() -> String {
+    aetherdv::profile::default_dir().display().to_string()
+}
+
+/// The profiles in `dir` (default: [`profiles_dir`]), newest first.
+#[tauri::command]
+fn profiles_list(dir: Option<String>) -> Result<serde_json::Value, String> {
+    let dir = dir
+        .filter(|d| !d.trim().is_empty())
+        .map(|d| PathBuf::from(d.trim()))
+        .unwrap_or_else(aetherdv::profile::default_dir);
+    Ok(serde_json::json!({ "dir": dir, "profiles": aetherdv::profile::list(&dir)? }))
+}
+
+fn toml_path(path: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path.trim());
+    if p.extension().and_then(|x| x.to_str()) != Some("toml") {
+        return Err(format!("{} is not a profile (.toml file)", p.display()));
+    }
+    Ok(p)
+}
+
+/// One profile, as its keys in JSON.
+#[tauri::command]
+fn profile_read(path: String) -> Result<serde_json::Value, String> {
+    aetherdv::profile::read(&toml_path(&path)?)
+}
+
+/// Save `config` to the profile at `path`, keeping the file's comments.
+/// Refused, with the engine's reason, if the engine would refuse it.
+#[tauri::command]
+fn profile_write(path: String, config: serde_json::Value) -> Result<serde_json::Value, String> {
+    aetherdv::profile::write(&toml_path(&path)?, &config)
+}
+
+/// A new profile named `name` in `dir`; refused if one of that name exists.
+#[tauri::command]
+fn profile_create(
+    dir: Option<String>,
+    name: String,
+    config: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let dir = dir
+        .filter(|d| !d.trim().is_empty())
+        .map(|d| PathBuf::from(d.trim()))
+        .unwrap_or_else(aetherdv::profile::default_dir);
+    let path = aetherdv::profile::sibling(&dir, &name)?;
+    if path.exists() {
+        return Err(format!("a profile named {} is already there", name.trim()));
+    }
+    aetherdv::profile::write(&path, &config)
+}
+
+#[tauri::command]
+fn profile_rename(path: String, name: String) -> Result<String, String> {
+    aetherdv::profile::rename(&toml_path(&path)?, &name).map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+fn profile_duplicate(path: String, name: String) -> Result<String, String> {
+    aetherdv::profile::duplicate(&toml_path(&path)?, &name).map(|p| p.display().to_string())
+}
+
 /// Stop the engine this app started, so it can start with another
 /// configuration (the operator switches radios).
 #[tauri::command]
@@ -509,6 +576,13 @@ fn main() {
             engine_endpoint,
             engine_start,
             engine_stop,
+            profiles_dir,
+            profiles_list,
+            profile_read,
+            profile_write,
+            profile_create,
+            profile_rename,
+            profile_duplicate,
             open_link,
             reveal_bundle,
             reveal_file,

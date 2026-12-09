@@ -269,6 +269,7 @@ const Engine = {
         this.retry = 1000;
         S.me = hello.profile;
         S.filesDir = hello.filesDir || null;
+        S.profilePath = hello.profilePath || null;
         S.ownPosition = hello.ownPosition || null;
         S.gps = hello.gps || null;
         S.connected = true;
@@ -509,13 +510,13 @@ function fmtPos(lat, lon) {
 function renderAll() {
   renderRail();
   renderRailPos();
-  if (!S.connected && !['radios', 'sounds', 'ratflectors', 'manual', 'log'].includes(S.view)) {
+  if (!S.connected && !['radios', 'sounds', 'ratflectors', 'manual', 'log', 'station'].includes(S.view)) {
     renderConnect();
     return;
   }
   if (!S.connected) {
     // Setup help, sound settings and the manual don't need the engine; Log says it does.
-    ({ radios: renderRadios, sounds: renderSounds, ratflectors: renderRatflectors, manual: renderManual, log: renderLog })[S.view]($('#main'));
+    ({ radios: renderRadios, sounds: renderSounds, ratflectors: renderRatflectors, manual: renderManual, log: renderLog, station: renderStation })[S.view]($('#main'));
     return;
   }
   $('#mycall').textContent = S.me;
@@ -523,7 +524,7 @@ function renderAll() {
   renderRail();
   renderDrawer();
   const main = $('#main');
-  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, log: renderLog, stations: renderStations, position: renderPosition, map: renderMap, ratflectors: renderRatflectors, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics, manual: renderManual };
+  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, log: renderLog, stations: renderStations, position: renderPosition, map: renderMap, station: renderStation, ratflectors: renderRatflectors, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics, manual: renderManual };
   (views[S.view] || renderChat)(main);
   if (S.portOpen) renderPort();
 }
@@ -686,7 +687,8 @@ function renderConnect() {
       },
     },
       h('h1', { id: 'cx-title' }, 'Connect to the Aether engine'),
-      h('p', {}, 'The engine (aetherdv) owns the radios and keeps running traffic. It needs your configuration file: see Radio Setup for your radio, or docs/bench-tests.md.'),
+      h('p', {}, 'The engine (aetherdv) owns the radios and keeps running traffic. It starts from a profile, the station\'s configuration file.'),
+      tauri ? h('p', {}, 'To make a profile, or start the engine from one, open ', h('a', { href: '#station' }, 'Station'), '.') : null,
       h('p', { class: 'error-text', role: 'alert', id: 'cx-error' }, connectMessage(bundled)),
       !tauri ? h('p', {}, 'In a browser preview, pass ?api=ADDRESS&token=TOKEN in the address.') : null,
       bundled ? [
@@ -4505,10 +4507,11 @@ function renderSounds(main) {
 // ---------------------------------------------------------------- routing
 function route() {
   const v = (location.hash || '#chat').slice(1);
-  S.view = ['chat', 'messages', 'transfers', 'log', 'stations', 'position', 'map', 'ratflectors', 'radios', 'sounds', 'diagnostics', 'manual'].includes(v) ? v : 'chat';
+  S.view = ['chat', 'messages', 'transfers', 'log', 'stations', 'position', 'map', 'station', 'ratflectors', 'radios', 'sounds', 'diagnostics', 'manual'].includes(v) ? v : 'chat';
   if (S.view === 'position') PosForm = null; // fresh from the engine's settings
   if (S.view === 'ratflectors') RflView = null;
   if (S.view === 'log') LogView = null;
+  if (S.view === 'station') Prof.el = null; // read the folder and the profile again
   if (S.view !== 'chat') $('#main').replaceChildren();
   if (S.view === 'messages' && S.connected) loadMessages().then(render);
   render();

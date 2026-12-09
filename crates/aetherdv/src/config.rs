@@ -94,6 +94,11 @@ pub struct Config {
     pub gps: Option<GpsConfig>,
     #[serde(default, rename = "port")]
     pub ports: Vec<PortConfig>,
+    /// The file this configuration was read from, if any (set by the
+    /// caller). Ratflector changes made in the app are written back to it
+    /// (design note 14 §1.3).
+    #[serde(skip)]
+    pub source: Option<PathBuf>,
 }
 
 /// A CI-V port for reading (and, if allowed, setting) the radio's DV Fast
@@ -459,6 +464,9 @@ pub enum PortConfig {
         #[serde(default = "default_rfl_port")]
         tcp_port: u16,
         password: Option<String>,
+        /// Kept in the profile but not connected (**Disable** in the app).
+        #[serde(default)]
+        disabled: bool,
     },
     Serial {
         name: String,

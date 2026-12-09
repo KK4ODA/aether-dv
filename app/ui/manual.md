@@ -12,11 +12,18 @@ Aether DV has two parts. The engine, `aetherdv`, owns the radios and keeps traff
 
 The Windows `.exe` installer puts the app in `%LOCALAPPDATA%\Aether DV`. The `.msi` installer puts it in `Program Files\Aether DV`. Both include the engine and the command line tools.
 
-### Write a configuration file
+### Make a profile
 
-The engine reads one configuration file in TOML format. It names your call sign, your database, and your ports. Start from an example in the `examples` folder of the source: `ic9700.toml`, `id52plus.toml`, or `tmd750.toml`. Each one explains its settings in comments.
+The engine starts from a profile: one configuration file in TOML format that names your call sign, your database, and your ports. Make one in the app under **Station**:
 
-The main settings are:
+1. Open **Station** in the section list. It works before any engine runs.
+2. Under **New profile**, enter a **Profile name** and your **Call sign**, then click **New profile**.
+3. Click **Add port**, choose the kind of port, and fill in its form. **Radio Setup** says which COM port and settings your radio needs.
+4. Click **Save and start**.
+
+See [Station](#station) for the rest. You can also write the file by hand, starting from an example in the `examples` folder of the source: `ic9700.toml`, `id52plus.toml`, or `tmd750.toml`. Each one explains its settings in comments.
+
+The main settings in the file are:
 
 - `callsign`: your call sign, with an SSID if you use one.
 - `db`: the database file. Messages, chat history, and transfers are kept there.
@@ -30,7 +37,7 @@ Relative paths are relative to the folder that holds the file. Set up the radio 
 
 ### Start the engine
 
-When the app opens without an engine, it shows the connect screen.
+When the app opens without an engine, it shows the connect screen. The quickest way to start is **Start** beside a profile under **Station**. From the connect screen:
 
 1. Enter the full path of your `.toml` file in **Configuration file**. Quotation marks around a pasted path are removed.
 2. Click **Start the engine**. The button shows **Starting…** until the engine answers.
@@ -313,11 +320,45 @@ Click **Save and use now** to apply the settings. They then replace `[gps]` and 
 
 The serial and phone methods were tested with a simulated GPS on one computer. A real GPS2IP has not been tried yet.
 
+## Station
+
+**Station** lists the profiles in a folder and edits them. A profile is the configuration file the engine starts from. The app keeps any comments written in the file, and it refuses to save a profile the engine would refuse, with the engine's reason. Profiles are edited in the desktop app only.
+
+### Profiles in a folder
+
+Profiles are kept in `Documents\Aether DV\Profiles` unless you choose another folder: enter it in **Folder** and click **Show profiles**. **Show in folder** opens the folder.
+
+Each row shows the profile, its call sign, and its number of ports, or why the engine would refuse it. The one the engine runs from says (running).
+
+- **Edit** opens the profile.
+- **Start** starts the engine from it. An engine started by the app from another profile stops first.
+- **Duplicate** makes a copy under a new name, for example to try a change.
+- **Rename** gives the profile a new name. Stop the engine before renaming the profile it runs from.
+
+To delete a profile, delete its file in the folder. **New profile** makes an empty profile with a **Profile name** and a **Call sign**, and opens it.
+
+### Editing a profile
+
+The **Station** box holds the **Call sign**, the **Database file**, the **Received files folder**, the **Receipt wait (s)**, the **Largest incoming file (KiB)**, **Record captures at start**, the **Captures folder**, and the **Engine address**. A box left empty uses the default shown in it.
+
+The **Ports** box lists the ports in order. **Edit** opens a port's form, **Up** moves it up the list, and **Remove** takes it out. To add one, choose its kind and click **Add port**. Close a port's form with **Done**.
+
+| Kind | What it connects |
+|---|---|
+| **D-STAR radio** | An Icom or Kenwood D-STAR radio on a USB or serial port: **Data port**, **Radio**, **Data mode**, **Frame format**, and an optional **CI-V port** and **Route** |
+| **Ratflector** | A D-RATS server on the internet: **Host**, **Port**, **Password**, and **Disabled** |
+
+Position and GPS are set under **My position**. The profile's own position settings are kept as written.
+
+Click **Save** to write the file. For the profile the engine runs from, **Save and restart** saves and starts the engine again, because port changes take effect at the next start. With no engine running, **Save and start** saves and starts one. **Close** goes back to the list without saving.
+
+Ratflectors added, changed, disabled or removed under **Ratflectors** are written to the running profile at once. Close the profile and open it again to see them in **Station**. Ratflectors that earlier versions kept apart from the file are moved into the profile at the first start.
+
 ## Ratflectors
 
 A ratflector relays D-RATS traffic between stations over the internet. Every station connected to one hears every other, as on a shared channel. Nothing is stored for stations that are not connected.
 
-Ratflectors added in the app have **Disable**, **Edit**, and **Remove**. Those in the configuration file show **Edit in the file**.
+Each ratflector has **Disable**, **Edit**, and **Remove**. Changes are written to the profile the engine runs from, so they last after a restart. An engine started with no file, such as one inside a test program, keeps them in its database instead, and shows ratflectors from its own configuration with **Edit in the file**.
 
 **Disable** disconnects a ratflector and keeps its settings. Its plate and chat tab go away, and it is no longer offered in **Send via**. The list shows it as **Disabled**, with **Enable** to connect again. It stays disabled after a restart. Disabling cancels transfers in progress on it, and the app asks first when there are any. Chat lines waiting on it are marked as not sent.
 

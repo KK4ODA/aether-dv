@@ -448,6 +448,9 @@ struct Engine {
     recovery: Option<recovery::Recovery>,
     /// Ratflectors added in the app.
     app_rfls: Vec<ratflectors::AppRatflector>,
+    /// The profile the engine started from: ratflector changes are written
+    /// to it (design note 14 §1.3).
+    profile_path: Option<PathBuf>,
     /// End-to-end receipts for messages and files (ADR-0012).
     delivery: delivery::Delivery,
     /// Store-and-forward relaying of messages (design note 13).
@@ -746,6 +749,7 @@ impl Engine {
                     "engineVersion": crate::station::VERSION, "apiVersion": crate::api::API_VERSION,
                     "profile": self.station.callsign, "uptimeMs": self.started.elapsed().as_millis() as u64,
                     "filesDir": self.files_dir,
+                    "profilePath": self.profile_path,
                     "ownPosition": self.own_position.as_ref().map(|p| json!({ "lat": p.lat, "lon": p.lon, "comment": p.comment })),
                     "gps": self.gps.as_ref().map(positions::GpsState::json),
                 })));
@@ -1459,7 +1463,19 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
     let mut ports = HashMap::new();
     let now = unix_ms();
     let mut start_notes: Vec<(String, String)> = Vec::new();
-    for pc in &cfg.ports {
+    // Ratflectors in a profile are the app's to edit (design note 14 §1.3):
+    // the ratflector module opens them, after these ports. Without a file,
+    // a disabled one is simply not started.
+    let file_rfls: Vec<ratflectors::AppRatflector> = cfg
+        .ports
+        .iter()
+        .filter(|_| cfg.source.is_some())
+        .filter_map(ratflectors::AppRatflector::from_config)
+        .collect();
+    for pc in cfg.ports.iter().filter(|p| match p {
+        PortConfig::Ratflector { disabled, .. } => cfg.source.is_none() && !disabled,
+        _ => true,
+    }) {
         // Repeater ports: the repeater chosen in the app, if the
         // configuration file's route hasn't changed since (docs/10 §4.12).
         let (route_now, book) = match pc {
@@ -1551,6 +1567,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 host,
                 tcp_port,
                 password,
+                ..
             } => {
                 let params = RflParams {
                     tap: tap.clone(),
@@ -1715,7 +1732,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         "filesDir": files_dir, "captureDir": capture_dir, "captureAtStart": cfg.capture,
         "maxIncomingKib": cfg.max_incoming_kib,
         "ports": cfg.ports.iter().map(|p| match p {
-            PortConfig::Ratflector { name, host, tcp_port, password } => json!({
+            PortConfig::Ratflector { name, host, tcp_port, password, .. } => json!({
                 "kind": "ratflector", "name": name, "host": host, "tcpPort": tcp_port,
                 "password": password.as_ref().map(|_| "(set, not included)"),
             }),
@@ -1763,10 +1780,11 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         receipts: receipts::Receipts::new(cfg.receipt_wait_s),
         recovery: None,
         app_rfls: Vec::new(),
+        profile_path: cfg.source.clone(),
         delivery: delivery::Delivery::new(cfg.receipt_wait_s, known_aether),
         relay: relay::Relay::default(),
     };
-    engine.open_app_ratflectors();
+    engine.open_app_ratflectors(file_rfls);
     engine.load_relay_settings();
     for (port, note) in start_notes {
         engine.log("info", Some(&port), &note);

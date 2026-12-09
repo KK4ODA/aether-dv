@@ -1,7 +1,11 @@
-//! Ratflectors added in the app (docs/ratflectors.md). They are stored in
-//! the database's settings table and start with the engine, after the
-//! configuration file's ports. A ratflector in the configuration file is
-//! changed there; the app shows it but does not edit it.
+//! Ratflectors added and changed in the app (docs/ratflectors.md).
+//!
+//! An engine started from a profile keeps them in that file, as `[[port]]`
+//! tables of kind `ratflector` (design note 14 §1.3): every ratflector in
+//! it can be edited, disabled and removed in the app. Ratflectors that
+//! 0.3.21 to 0.3.25 kept in the database move into the file at the first
+//! start. An engine started without a file keeps them in the database's
+//! settings table, and the file's own ratflectors are changed there.
 
 use serde::Deserialize;
 
@@ -95,22 +99,97 @@ fn check_tcp_port(port: u16) -> Result<(), ApiError> {
     Ok(())
 }
 
+impl AppRatflector {
+    /// A ratflector `[[port]]` of the profile.
+    pub(super) fn from_config(p: &PortConfig) -> Option<AppRatflector> {
+        match p {
+            PortConfig::Ratflector {
+                name,
+                host,
+                tcp_port,
+                password,
+                disabled,
+            } => Some(AppRatflector {
+                name: name.clone(),
+                host: host.clone(),
+                tcp_port: *tcp_port,
+                password: password.clone(),
+                disabled: *disabled,
+            }),
+            PortConfig::Serial { .. } => None,
+        }
+    }
+
+    /// As a `[[port]]` table of the profile, in its own keys.
+    fn to_profile(&self) -> Value {
+        let mut v = json!({
+            "kind": "ratflector", "name": self.name, "host": self.host, "tcp_port": self.tcp_port,
+        });
+        if let Some(p) = &self.password {
+            v["password"] = json!(p);
+        }
+        if self.disabled {
+            v["disabled"] = json!(true);
+        }
+        v
+    }
+}
+
 impl Engine {
-    /// At start: the ratflectors added in the app.
-    pub(super) fn open_app_ratflectors(&mut self) {
-        let Some(text) = self.store.setting(KEY).ok().flatten() else {
-            return;
+    /// At start: the profile's ratflectors (`file`, with a profile) or the
+    /// ones kept in the database (without one).
+    pub(super) fn open_app_ratflectors(&mut self, file: Vec<AppRatflector>) {
+        let stored: Vec<AppRatflector> = match self.store.setting(KEY).ok().flatten() {
+            None => Vec::new(),
+            Some(text) => match serde_json::from_str(&text) {
+                Ok(l) => l,
+                Err(e) => {
+                    self.log(
+                        "error",
+                        None,
+                        &format!("ratflectors kept in the database could not be read ({e}); none started"),
+                    );
+                    Vec::new()
+                }
+            },
         };
-        let list: Vec<AppRatflector> = match serde_json::from_str(&text) {
-            Ok(l) => l,
-            Err(e) => {
-                self.log(
-                    "error",
-                    None,
-                    &format!("ratflectors added in the app could not be read ({e}); none started"),
-                );
-                return;
+        let list = if self.profile_path.is_some() {
+            let mut list = file;
+            let mut moved = Vec::new();
+            for r in stored {
+                if list.iter().any(|f| f.name == r.name) || self.ports.contains_key(&r.name) {
+                    self.log(
+                        "warn",
+                        Some(&r.name),
+                        &format!("the ratflector {} kept in the database has the name of a port in the profile, so it was not moved into the profile; add it again under another name", r.name),
+                    );
+                } else {
+                    moved.push(r.name.clone());
+                    list.push(r);
+                }
             }
+            if !moved.is_empty() {
+                self.app_rfls = list.clone();
+                match self.save_app_ratflectors() {
+                    Ok(()) => {
+                        let _ = self.store.set_setting(KEY, "[]", unix_ms());
+                        self.log(
+                            "info",
+                            None,
+                            &format!("ratflectors moved from the database into the profile: {}", moved.join(", ")),
+                        );
+                    }
+                    Err(e) => self.log(
+                        "error",
+                        None,
+                        &format!("ratflectors could not be moved into the profile ({}); they stay in the database", e.message),
+                    ),
+                }
+                self.app_rfls.clear();
+            }
+            list
+        } else {
+            stored
         };
         for r in list {
             if self.ports.contains_key(&r.name) {
@@ -220,6 +299,20 @@ impl Engine {
     }
 
     fn save_app_ratflectors(&mut self) -> Result<(), ApiError> {
+        if let Some(path) = &self.profile_path {
+            let entries: Vec<Value> = self
+                .app_rfls
+                .iter()
+                .map(AppRatflector::to_profile)
+                .collect();
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| ApiError::new(E_INTERNAL, format!("{}: {e}", path.display())))?;
+            let text = crate::profile::set_ratflectors(&text, &entries).map_err(|e| {
+                ApiError::new(E_INVALID, format!("the profile was not changed: {e}"))
+            })?;
+            return crate::profile::save_text(path, &text)
+                .map_err(|e| ApiError::new(E_INTERNAL, e));
+        }
         let text = serde_json::to_string(&self.app_rfls)
             .map_err(|e| ApiError::new(E_INTERNAL, e.to_string()))?;
         self.store
