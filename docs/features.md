@@ -57,6 +57,7 @@ Each Aether DV feature names how far it has been tested:
 - **Ratflectors in the app.** Add, edit and remove ratflectors with no restart. A list of public ratflectors and a guide to running a private one are built in. *D-RATS's own ratflector.*
 - **Offline maps.** Download the area on screen at a chosen detail; the size is shown first. The map then works with no internet.
 - **Position from a phone.** Live position from a phone app such as GPS2IP over Wi-Fi, with each of its connection methods, as well as from a USB or serial GPS. Automatic position reports go out only after moving 200 m.
+- **ICS-309 Communications Log.** **Log** lists a period's chat, status, messages and files from the station's own record, and saves them as a printable ICS-309 form and a CSV file. Blank lines on the last page take traffic written by hand. *Simulated.*
 - **Conversation tabs.** A tab per radio port, an All traffic tab, and a tab per station, with unread counts. Keyboard shortcuts for sending, switching tabs, and clearing.
 - **Installers and signed updates** for Windows, macOS (Apple silicon) and Linux (.deb, .rpm, AppImage). The app offers each update and checks its signature before installing it.
 

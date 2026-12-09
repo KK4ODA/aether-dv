@@ -165,6 +165,31 @@ A file over 256 blocks is marked "⚠ large". A D-RATS receiver can lose data in
 
 **Cancel** stops a transfer. **Show file** opens the folder with a received file selected. **Open received files** opens the received files folder.
 
+## Log
+
+Log lists your station's traffic in a period and saves it as an ICS-309 Communications Log, the form a station keeps during an incident. It needs a connection to the engine.
+
+The entries come from the engine's record of traffic: chat lines, station status, ICS-213 messages, and files, sent and received. Pings, version requests, and echo tests are left out. A message is listed from the time it was first sent, or when it was received. A draft that was never sent is not listed.
+
+Choose the period under **Period**: **Today since midnight**, **Last 12 hours**, **Last 24 hours**, or **From and to** with a start and an end. **Port** shows one port's traffic, or **All ports**. **Include position reports** adds the position reports sent and received. In the first three periods, new traffic appears as it arrives. **Refresh** reads the list again.
+
+Each row shows the time, who sent it (**From**), who it was for (**To**), the message number of an ICS-213 message (**Msg #**), the text, and the port. The text is the chat line, the message subject, or the file name and size. For a file sent or received the D-RATS way, the size is the compressed size. A state follows the text when it is not the usual one, such as **Delivered**, **Handed off**, **Not sent yet**, or **Failed**.
+
+The list holds the first 5000 entries of a period. With more, it says so; choose a shorter period.
+
+### Saving an ICS-309
+
+1. Choose the period and the port.
+2. Fill in **Incident name**. **Radio operator name** and **Prepared by** (name and call sign) are optional. The app keeps all three on this computer.
+3. Click **Save ICS-309**.
+
+The engine writes two files to the Logs folder (see [Files and folders](#files-and-folders)), named after the incident and the time saved, such as `ICS-309 Flood drill 2026-12-09 1430.html`. Characters that a file name cannot hold become spaces. An earlier file of the same name is kept, and the new one gets a number. In the desktop app, **Show file** shows each file in its folder.
+
+- The `.html` file is the form, black on white, to print from a web browser or save as PDF. It has the incident name, the operational period, the radio operator, the station ID, the log, who prepared it and when, and page numbers. Each page holds 25 lines. The last page is filled with blank lines for traffic written in by hand, such as voice traffic.
+- The `.csv` file has the same entries for a spreadsheet, with the date, time, direction, kind, state, and port of each. A text that starts with `=`, `+`, `-`, or `@` gets an apostrophe in front, so a spreadsheet does not run it as a formula.
+
+Your call sign is the station ID and follows the radio operator's name. Times in both files are in this computer's time zone at the time you save, and each page names the zone.
+
 ## The port panel
 
 The port panel shows where a radio port's data goes and controls how it is sent. Click a radio port's plate to open it. Ratflector ports have no panel.
@@ -411,6 +436,7 @@ Its commands include `ports`, `stations`, `send PORT DST TEXT`, `ping PORT CALL`
 | Engine console log | `aetherdv-console.log` in `%APPDATA%\org.aetherdv.desktop` |
 | Previous run's console log | `aetherdv-console.prev.log` in the same folder |
 | Offline maps | The `maps` folder in `%APPDATA%\org.aetherdv.desktop` |
+| ICS-309 logs | `Documents\Aether DV\Logs\CALL`. With `files_dir` set, a `Logs` folder beside it |
 | Captures and bundles | The path is shown when they are written |
 
 On macOS the app data folder is `~/Library/Application Support/org.aetherdv.desktop`. On Linux it is `~/.local/share/org.aetherdv.desktop`.
