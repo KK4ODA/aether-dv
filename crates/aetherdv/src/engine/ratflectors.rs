@@ -116,7 +116,7 @@ impl AppRatflector {
                 password: password.clone(),
                 disabled: *disabled,
             }),
-            PortConfig::Serial { .. } => None,
+            _ => None,
         }
     }
 

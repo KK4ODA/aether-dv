@@ -312,6 +312,14 @@ pub fn arq_config(path_kind: &str, repeater: bool) -> SenderConfig {
             c.rto_initial = 5_000;
             c.rto_min = 1_000;
         }
+        "rf_packet" => {
+            // About 100 B/s at 1200 baud; a 200-byte block is one UI
+            // frame with its D-RATS envelope.
+            c.block_size = 200;
+            c.window = 8;
+            c.path_rate_bps = 100;
+            c.rto_initial = 15_000;
+        }
         "rf_fast" => {
             c.block_size = 512;
             c.path_rate_bps = 350;
@@ -1537,6 +1545,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         };
         let (kind, path_kind, row_kind, profile) = match pc {
             PortConfig::Ratflector { .. } => ("ratflector", "internet", "ratflector", None),
+            PortConfig::Packet { .. } => ("packet", "rf_packet", "radio_packet", None),
             PortConfig::Serial { mode, profile, .. } => (
                 "serial",
                 if mode == "fast" { "rf_fast" } else { "rf_slow" },
@@ -1633,13 +1642,57 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 };
                 tokio::spawn(run_serial(params, rx, evt_tx.clone()));
             }
+            PortConfig::Packet {
+                name,
+                protocol,
+                host,
+                tcp_port,
+                serial,
+                baud,
+                agw_port,
+                modem,
+                digipeaters,
+                txdelay_ms,
+                link,
+                repeater,
+                ..
+            } => {
+                use crate::ports::packet::{packet_profile, run_packet, PacketParams, Transport};
+                let transport = match (protocol.as_str(), host, serial) {
+                    ("agwpe", Some(host), _) => Transport::AgwTcp {
+                        host,
+                        port: tcp_port.unwrap_or(8000),
+                        radio: agw_port,
+                    },
+                    (_, _, Some(path)) => Transport::KissSerial { path, baud },
+                    (_, host, None) => Transport::KissTcp {
+                        host: host.unwrap_or_else(|| "127.0.0.1".into()),
+                        port: tcp_port.unwrap_or(8001),
+                    },
+                };
+                let params = PacketParams {
+                    tap: tap.clone(),
+                    name,
+                    callsign: cfg.callsign.clone(),
+                    transport,
+                    digipeaters,
+                    txdelay_ms,
+                    profile: packet_profile(&modem, repeater),
+                    link: LinkMode::parse(&link).unwrap_or(LinkMode::Ecc),
+                };
+                tokio::spawn(run_packet(params, rx, evt_tx.clone()));
+            }
         }
         let link_mode = match pc {
-            PortConfig::Serial { link, .. } => Some(LinkMode::parse(link).unwrap_or(LinkMode::Ecc)),
+            PortConfig::Serial { link, .. } | PortConfig::Packet { link, .. } => {
+                Some(LinkMode::parse(link).unwrap_or(LinkMode::Ecc))
+            }
             _ => None,
         };
         let chat_sends = match pc {
-            PortConfig::Serial { chat_sends, .. } => *chat_sends,
+            PortConfig::Serial { chat_sends, .. } | PortConfig::Packet { chat_sends, .. } => {
+                *chat_sends
+            }
             _ => 0,
         };
         let civ_model = match pc {
@@ -1741,6 +1794,11 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 "profile": profile, "mode": mode, "flow": flow, "link": link, "chatSends": chat_sends,
                 "route": route.as_ref().map(|r| json!({ "via": r.via, "repeater": r.repeater, "scope": r.scope, "recheckMin": r.recheck_min, "inferVoice": r.infer_voice, "answerBroadcast": r.answer_broadcast })),
                 "civ": civ.as_ref().map(|c| json!({ "path": c.path, "baud": c.baud, "addr": c.addr, "allowSet": c.allow_set })),
+            }),
+            PortConfig::Packet { name, protocol, host, tcp_port, serial, agw_port, modem, digipeaters, link, repeater, .. } => json!({
+                "kind": "packet", "name": name, "protocol": protocol, "host": host, "tcpPort": tcp_port,
+                "serial": serial, "agwPort": agw_port, "modem": modem, "digipeaters": digipeaters,
+                "link": link, "repeater": repeater,
             }),
         }).collect::<Vec<_>>(),
     });

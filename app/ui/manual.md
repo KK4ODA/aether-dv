@@ -347,10 +347,28 @@ The **Ports** box lists the ports in order. **Edit** opens a port's form, **Up**
 |---|---|
 | **D-STAR radio** | An Icom or Kenwood D-STAR radio on a USB or serial port: **Data port**, **Radio**, **Data mode**, **Frame format**, and an optional **CI-V port** and **Route** |
 | **Ratflector** | A D-RATS server on the internet: **Host**, **Port**, **Password**, and **Disabled** |
+| **Packet modem** | An FM radio through a sound modem or TNC, in KISS or AGWPE: see Packet modems below |
 
 Position and GPS are set under **My position**. The profile's own position settings are kept as written.
 
 Click **Save** to write the file. For the profile the engine runs from, **Save and restart** saves and starts the engine again, because port changes take effect at the next start. With no engine running, **Save and start** saves and starts one. **Close** goes back to the list without saving.
+
+### Packet modems
+
+A packet modem port sends Aether DV traffic through any FM radio, using a sound modem on the computer or a TNC. The modem keys the radio; set it up first with its own instructions.
+
+| Modem | **Protocol** | **Modem address** and **Modem port** |
+|---|---|---|
+| Direwolf | KISS | `127.0.0.1`, 8001 |
+| UZ7HO Soundmodem | AGWPE | `127.0.0.1`, 8000 |
+| A radio's built-in TNC, or a hardware TNC | KISS | Leave the address empty and enter the **Serial port** |
+
+- Traffic goes as AX.25 UI frames from your call sign to `DRATS`. A D-RATS station on a KISS or AGWPE port reads them, and Aether DV reads what D-RATS sends, with or without an AX.25 header.
+- AX.25 carries a call sign of at most six letters and digits, with an SSID of 0 to 15. The profile is refused if the station's call sign does not fit.
+- **Modem speed** sets the timing only: 1200 baud passes through FM repeaters; 9600 baud needs a radio's data jack and simplex.
+- **Frame format** works as on a D-STAR radio. Error-corrected frames also recover a packet the modem dropped.
+- Tick **Through an FM repeater** to leave room for voice users, as on a D-STAR repeater.
+- The timing assumes about 100 bytes a second at 1200 baud. That figure is an estimate until it is measured on the air.
 
 Ratflectors added, changed, disabled or removed under **Ratflectors** are written to the running profile at once. Close the profile and open it again to see them in **Station**. Ratflectors that earlier versions kept apart from the file are moved into the profile at the first start.
 

@@ -16,6 +16,8 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
+pub mod packet;
+
 /// Commands to a port (from the engine, and from the radio's CI-V session).
 #[derive(Debug)]
 pub enum PortCmd {

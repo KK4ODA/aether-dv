@@ -517,6 +517,45 @@ pub enum PortConfig {
         #[serde(default)]
         route: Option<RouteConfig>,
     },
+    /// An FM radio through a sound modem or TNC (design note 14 §2).
+    Packet {
+        name: String,
+        /// `kiss` (default) or `agwpe`.
+        #[serde(default = "default_kiss")]
+        protocol: String,
+        /// The modem's address for KISS or AGWPE over TCP.
+        host: Option<String>,
+        /// Default 8001 (Direwolf's KISS), 8000 for AGWPE.
+        tcp_port: Option<u16>,
+        /// KISS over a serial port instead of TCP (a radio's TNC).
+        serial: Option<String>,
+        #[serde(default = "default_baud")]
+        baud: u32,
+        /// AGWPE: the modem's radio port, 0 for the first.
+        #[serde(default)]
+        agw_port: u8,
+        /// `afsk1200` (default) or `g3ruh9600`: timing only.
+        #[serde(default = "default_afsk")]
+        modem: String,
+        #[serde(default)]
+        digipeaters: Vec<String>,
+        /// KISS TXDELAY sent at connect; unset leaves the TNC's own.
+        txdelay_ms: Option<u32>,
+        #[serde(default = "default_link")]
+        link: String,
+        #[serde(default = "default_chat_sends")]
+        chat_sends: u32,
+        /// Through an FM repeater: the repeater courtesy preset.
+        #[serde(default)]
+        repeater: bool,
+    },
+}
+
+fn default_kiss() -> String {
+    "kiss".into()
+}
+fn default_afsk() -> String {
+    "afsk1200".into()
 }
 
 fn default_rfl_port() -> u16 {
@@ -542,9 +581,56 @@ fn default_flow() -> String {
 }
 
 impl PortConfig {
+    /// A packet port's settings, against the station's call sign.
+    fn check_packet(&self, callsign: &str) -> Result<(), String> {
+        let PortConfig::Packet {
+            name,
+            protocol,
+            host,
+            serial,
+            modem,
+            digipeaters,
+            link,
+            chat_sends,
+            ..
+        } = self
+        else {
+            return Ok(());
+        };
+        let bad = |m: String| Err(format!("port {name}: {m}"));
+        match (protocol.as_str(), host, serial) {
+            ("kiss", Some(_), None) | ("kiss", None, Some(_)) | ("agwpe", Some(_), None) => {}
+            ("kiss", ..) => return bad("a KISS port needs host (TCP) or serial, not both".into()),
+            ("agwpe", ..) => return bad("an AGWPE port needs host, and no serial".into()),
+            _ => return bad("protocol must be kiss or agwpe".into()),
+        }
+        if !["afsk1200", "g3ruh9600"].contains(&modem.as_str()) {
+            return bad("modem must be afsk1200 or g3ruh9600".into());
+        }
+        if crate::ports::LinkMode::parse(link).is_none() {
+            return bad("link must be ecc or drats".into());
+        }
+        if *chat_sends > crate::engine::MAX_CHAT_SENDS {
+            return bad("chat_sends must be 0 to 3".into());
+        }
+        if digipeaters.len() > 8 {
+            return bad("at most 8 digipeaters".into());
+        }
+        for c in std::iter::once(callsign).chain(digipeaters.iter().map(String::as_str)) {
+            if crate::ports::packet::ax25_addr(c, false, false).is_none() {
+                return bad(format!(
+                    "AX.25 cannot carry {c}: at most 6 letters and digits, and an SSID of 0 to 15"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn name(&self) -> &str {
         match self {
-            PortConfig::Ratflector { name, .. } | PortConfig::Serial { name, .. } => name,
+            PortConfig::Ratflector { name, .. }
+            | PortConfig::Serial { name, .. }
+            | PortConfig::Packet { name, .. } => name,
         }
     }
 }
@@ -595,6 +681,9 @@ impl Config {
             ));
         }
         for p in &c.ports {
+            if let PortConfig::Packet { .. } = p {
+                p.check_packet(&c.callsign).map_err(ConfigError::Invalid)?;
+            }
             if let PortConfig::Serial {
                 civ: Some(civ),
                 profile,

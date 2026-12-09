@@ -24,6 +24,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         2,
         include_str!("../../../spec/storage/0002_transfer_receipts.sql"),
     ),
+    (
+        3,
+        include_str!("../../../spec/storage/0003_more_port_kinds.sql"),
+    ),
 ];
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -261,12 +265,32 @@ impl Store {
                     .execute("VACUUM INTO ?1", params![backup.to_string_lossy()])?;
             }
         }
-        for (_, sql) in pending {
-            let tx = self.conn.transaction()?;
-            tx.execute_batch(sql)?;
-            tx.commit()?;
-        }
-        Ok(())
+        // Foreign keys off while tables are rebuilt (0003), as SQLite's
+        // generalized ALTER TABLE procedure says; each migration is checked
+        // before it commits. The pragma has no effect inside a transaction.
+        self.conn.pragma_update(None, "foreign_keys", "OFF")?;
+        let result = (|| -> Result<()> {
+            for (v, sql) in &pending {
+                let tx = self.conn.transaction()?;
+                tx.execute_batch(sql)?;
+                let broken: i64 =
+                    tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+                        r.get(0)
+                    })?;
+                if broken > 0 {
+                    return Err(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+                        Some(format!(
+                            "migration {v} left {broken} broken foreign keys; not applied"
+                        )),
+                    ));
+                }
+                tx.commit()?;
+            }
+            Ok(())
+        })();
+        self.conn.pragma_update(None, "foreign_keys", "ON")?;
+        result
     }
 
     // ---- ports ----------------------------------------------------------
@@ -906,7 +930,66 @@ mod tests {
     #[test]
     fn migrates_fresh_db() {
         let s = Store::open(None).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 2);
+        assert_eq!(s.schema_version().unwrap(), 3);
+    }
+
+    /// 0003 rebuilds three tables to widen their CHECKs (design note 14):
+    /// a version-2 file keeps its rows, triggers and foreign keys.
+    #[test]
+    fn a_version_2_store_gains_the_new_port_and_path_kinds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("aether.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.pragma_update(None, "foreign_keys", "ON").unwrap();
+            for (_, sql) in &MIGRATIONS[..2] {
+                c.execute_batch(sql).unwrap();
+            }
+            c.execute_batch(
+                "INSERT INTO ports(id,kind,name,profile_id,config,created_at,updated_at)
+                   VALUES ('IC-9700','radio_serial','IC-9700','icom-ic9700','{}',1,1),('net','ratflector','net',NULL,'{}',1,1);
+                 INSERT INTO stations(callsign,first_heard,last_heard) VALUES ('W4DRS',1,2);
+                 INSERT INTO station_paths(callsign,port_id,path_kind,last_heard,frames) VALUES ('W4DRS','net','internet',2,3);
+                 INSERT INTO messages(id,mid,folder,form_id,src,dst,xml,state,created_at,updated_at)
+                   VALUES ('m1','KK4ODA.1','sent','ICS213_US_OS','KK4ODA','W4DRS','<form/>','handed_off',1,1);
+                 INSERT INTO message_events(message_id,at,state,port_id,path_kind) VALUES ('m1',1,'handed_off','net','internet');",
+            )
+            .unwrap();
+        }
+        let s = Store::open(Some(&path)).unwrap();
+        assert_eq!(s.schema_version().unwrap(), 3);
+        assert!(dir.path().join("aether.pre-v3.bak").exists());
+        assert_eq!(s.ports().unwrap().len(), 2);
+        assert_eq!(
+            s.station_last_port("W4DRS").unwrap().as_deref(),
+            Some("net")
+        );
+        assert_eq!(s.message_events("m1").unwrap().len(), 1);
+        // The new kinds are accepted; the old rules still hold.
+        s.upsert_port(&port("FM", "radio_packet"), 3).unwrap();
+        s.upsert_port(&port("HF", "modem_rpmi"), 3).unwrap();
+        s.upsert_port(&port("MT63", "modem_text"), 3).unwrap();
+        assert!(s.upsert_port(&port("x", "teleport"), 3).is_err());
+        s.conn
+            .execute(
+                "INSERT INTO station_paths(callsign,port_id,path_kind,last_heard) VALUES ('W4DRS','FM','rf_packet',4)",
+                [],
+            )
+            .unwrap();
+        assert!(
+            s.conn
+                .execute("UPDATE message_events SET at = 9", [])
+                .is_err(),
+            "message_events is still append-only"
+        );
+        assert!(s
+            .conn
+            .execute(
+                "INSERT INTO station_paths(callsign,port_id,path_kind,last_heard) VALUES ('W4DRS','nowhere','rf_packet',4)",
+                [],
+            )
+            .is_err(), "foreign keys are on again");
+        assert_eq!(s.integrity_check().unwrap(), ["ok"]);
     }
 
     #[test]
@@ -939,7 +1022,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(Some(&path)).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 2);
+        assert_eq!(s.schema_version().unwrap(), 3);
         assert_eq!(s.chat_history(None, None, 10).unwrap()[0].body, "durable");
         assert_eq!(
             s.ports().unwrap()[0].profile_id.as_deref(),

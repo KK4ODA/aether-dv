@@ -140,6 +140,7 @@ const MODES = {
   rf_slow: { mode: 'slow', label: '◇ Slow', words: 'DV slow data', rate: 122 },
   rf_fast: { mode: 'fast', label: '◆ Fast', words: 'DV fast data', rate: 350 },
   internet: { mode: 'net', label: '⌁ Internet', words: 'internet', rate: 0 },
+  rf_packet: { mode: 'slow', label: '◇ Packet', words: 'packet radio', rate: 100 },
 };
 const modeOf = (p) => MODES[p && p.pathKind] || MODES.rf_slow;
 
@@ -1983,7 +1984,7 @@ function positionControls() {
       h('span', { class: 'muted' }, 'No position set up yet.'),
       h('a', { class: 'btn', href: '#position' }, 'Set up my position'));
   }
-  const ports = S.ports.filter((p) => p.kind === 'serial' || p.kind === 'ratflector');
+  const ports = S.ports.filter((p) => ['serial', 'ratflector', 'packet'].includes(p.kind));
   const via = h('select', { class: 'field', 'aria-label': 'Port for your position' },
     ...ports.map((p) => h('option', { value: p.id }, p.name)));
   const note = h('span', { class: 'muted', role: 'status' }, S.posNote);
