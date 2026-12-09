@@ -4,9 +4,26 @@ An open-source D-STAR data communications application for amateur radio. It work
 
 Aether DV exists because of D-RATS and the people who built and maintain it; see [Acknowledgements](#acknowledgements).
 
-> **Status: early releases (0.3.x).** Tested on the bench and on the air through two D-STAR repeaters (WX4GPB C and W4DOC C) with an IC-9700, an ID-52 PLUS and a TM-D750, on DV slow data and Fast Data. Not yet tested against running D-RATS stations. Results so far: [docs/bench-results.md](docs/bench-results.md).
+> **Status: early releases (0.3.x).** Tested on the bench and on the air through two D-STAR repeaters (WX4GPB C and W4DOC C) with an IC-9700, an ID-52 PLUS and a TM-D750, on DV slow data and Fast Data. Against an unmodified D-RATS station through its own ratflector, 250 of 250 scripted exchanges passed (ping, version, 1 KB and 10 KB files, ICS-213 forms). Not yet tested against D-RATS over the air. Results so far: [docs/bench-results.md](docs/bench-results.md).
 
 ![Chat on the IC-9700: a conversation tab for KK4ODA-1, two files waiting to send with their progress, and the station heard in the side panel](docs/screens/chat.png)
+
+## Why try it
+
+Aether DV does what a D-RATS station does: chat, ping, files, ICS-213 messages, positions, and ratflectors. A D-RATS station at the other end needs no change. On top of that it has:
+
+- **Repeater awareness.** It reads your radio's UR, R1 and R2 over CI-V and holds data until they send it where you meant: the repeater only, or its linked reflector. It never resends a gateway link command.
+- **It waits for voice users.** On the IC-9700 it hears voice on the channel within half a second and holds data until it ends.
+- **Error-corrected frames** for weak paths. In simulation at 1 bad bit in 100, 98 % of chat lines got through, against none as plain D-RATS frames.
+- **Delivery receipts.** A chat line to another Aether DV station shows **Delivered** with the time, or **No receipt** with **Send again**.
+- **Honest status.** Nothing is called delivered unless the other station said so.
+- **It picks up after a crash.** Queued chat, messages and transfers are resumed or clearly failed at the next start.
+- **Ratflectors in the app**, with public ones listed, automatic reconnects, and a guide to running your own.
+- **Offline maps**, and live position from a USB GPS or a phone over Wi-Fi.
+- **Setup guides** for each tested radio, a radio test recorder, and a support bundle that never includes your messages or passwords.
+- **Installers and signed updates** for Windows, macOS and Linux.
+
+The full comparison, including what D-RATS has that Aether DV does not yet, and what is planned: [docs/features.md](docs/features.md). How to use the app: the [manual](app/ui/manual.md), also under **Manual** in the app.
 
 ## Download
 
@@ -87,6 +104,8 @@ On the bench, IC-9700 to ID-52 PLUS on 2 m simplex:
 
 | Document | What it covers |
 |---|---|
+| [app/ui/manual.md](app/ui/manual.md) | The user manual, also under **Manual** in the app |
+| [docs/features.md](docs/features.md) | Features compared with D-RATS: shared, Aether DV only, planned |
 | [docs/README.md](docs/README.md) | Phase A summary, answers to the ten investigation questions, compatibility matrix, open decisions |
 | [docs/02-legacy-protocol-analysis.md](docs/02-legacy-protocol-analysis.md) | D-RATS DDT2 wire protocol, with source references and a defect register |
 | [docs/03-dstar-rf-transport.md](docs/03-dstar-rf-transport.md) | Slow Data vs Fast Data, radio compatibility matrix, CI-V control |

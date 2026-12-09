@@ -64,6 +64,7 @@ Installed copies find the update when they next check. They install it only when
 
 1. Set the version in `Cargo.toml` (`[workspace.package] version`) and `app/src-tauri/tauri.conf.json` (`version`). The workflow refuses a tag that doesn't match.
 2. Write `docs/releases/vX.Y.Z.md`. It becomes both the release page and the text shown in the app's update prompt.
+   Then read `app/ui/manual.md` against the changes in this release, correct it, and set its line `This manual describes Aether DV X.Y.Z.` to the new version. CI (`app/tools/check_manual.py`) fails until the version line matches the app.
 3. Merge to `main`, then tag and push:
    ```bash
    git tag vX.Y.Z

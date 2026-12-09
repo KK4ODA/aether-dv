@@ -39,6 +39,8 @@ jobs:
       - run: cargo fmt --all --check
       - name: Radio setup guides
         run: python3 app/tools/check_guides.py
+      - name: User manual matches the app
+        run: python3 app/tools/check_manual.py
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked -- --test-threads=1
 
