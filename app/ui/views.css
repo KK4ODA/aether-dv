@@ -383,6 +383,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .rflview .rfl-list { margin-bottom: var(--s5); }
 .rflview .acts { display: inline-flex; gap: var(--s2); }
 .rflview .grid td.addr { font-variant-numeric: tabular-nums; }
+.rflview tr.rfl-off td:not(:last-child) { color: var(--text-3); }
 .rflview .grid.wrap td { white-space: normal; height: auto; padding: var(--s2) var(--s4); vertical-align: top; }
 .rfl-guide { border-top: 1px solid var(--line-hair); margin-top: var(--s5); }
 .rfl-guide p { max-width: 72ch; }

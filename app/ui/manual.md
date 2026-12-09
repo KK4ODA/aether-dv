@@ -266,7 +266,9 @@ The serial and phone methods were tested with a simulated GPS on one computer. A
 
 A ratflector relays D-RATS traffic between stations over the internet. Every station connected to one hears every other, as on a shared channel. Nothing is stored for stations that are not connected.
 
-Ratflectors added in the app have **Edit** and **Remove**. Those in the configuration file show **Edit in the file**.
+Ratflectors added in the app have **Disable**, **Edit**, and **Remove**. Those in the configuration file show **Edit in the file**.
+
+**Disable** disconnects a ratflector and keeps its settings. Its plate and chat tab go away, and it is no longer offered in **Send via**. The list shows it as **Disabled**, with **Enable** to connect again. It stays disabled after a restart. Disabling cancels transfers in progress on it, and the app asks first when there are any. Chat lines waiting on it are marked as not sent.
 
 ### Adding a ratflector
 
@@ -277,7 +279,7 @@ Ratflectors added in the app have **Edit** and **Remove**. Those in the configur
 5. Enter a **Password** only if the operator gave you one. The user name sent is your call sign.
 6. Click **Add and connect**.
 
-Editing ends with **Save and reconnect**. Saving or removing cancels transfers in progress on that ratflector.
+Editing ends with **Save and reconnect**. Saving or removing cancels transfers in progress on that ratflector. A disabled ratflector is edited with **Save**, and it stays disabled.
 
 The public list comes from the D-RATS project. It does not say which servers are up. Several belong to ARES groups that carry real traffic, so keep tests there to a few lines, a ping, and one small file.
 

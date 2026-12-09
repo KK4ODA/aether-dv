@@ -394,6 +394,22 @@ async fn session(
                 Ok(id) => ask(&engine, |reply| Cmd::RatflectorRemove { id, reply }).await,
                 Err(e) => Err(e),
             },
+            "ratflectors.list" => ask(&engine, Cmd::Ratflectors).await,
+            "ratflectors.setEnabled" => match (
+                s(&params, "id"),
+                params.get("enabled").and_then(Value::as_bool),
+            ) {
+                (Ok(id), Some(enabled)) => {
+                    ask(&engine, |reply| Cmd::RatflectorSetEnabled {
+                        id,
+                        enabled,
+                        reply,
+                    })
+                    .await
+                }
+                (Err(e), _) => Err(e),
+                (_, None) => Err(ApiError::new(E_INVALID, "enabled: true or false")),
+            },
             "transfers.cancel" => match s(&params, "id") {
                 Ok(id) => ask(&engine, |reply| Cmd::CancelTransfer { id, reply }).await,
                 Err(e) => Err(e),

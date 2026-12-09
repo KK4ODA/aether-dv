@@ -178,6 +178,14 @@ pub enum Cmd {
         id: String,
         reply: Reply<Value>,
     },
+    /// Connect or disconnect a ratflector added in the app, keeping it.
+    RatflectorSetEnabled {
+        id: String,
+        enabled: bool,
+        reply: Reply<Value>,
+    },
+    /// The ratflectors added in the app, including disabled ones.
+    Ratflectors(Reply<Value>),
 }
 
 /// A ratflector to add in the app.
@@ -746,6 +754,13 @@ impl Engine {
             Cmd::RatflectorRemove { id, reply } => {
                 let res = self.ratflector_remove(&id).await;
                 let _ = reply.send(res);
+            }
+            Cmd::RatflectorSetEnabled { id, enabled, reply } => {
+                let res = self.ratflector_set_enabled(&id, enabled).await;
+                let _ = reply.send(res);
+            }
+            Cmd::Ratflectors(reply) => {
+                let _ = reply.send(Ok(self.app_ratflectors_list()));
             }
             Cmd::ChatSend {
                 port,

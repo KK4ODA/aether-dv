@@ -3582,7 +3582,8 @@ function findRadio(id) {
 
 // ---------------------------------------------------------------- ratflectors
 // Ratflectors added here are kept by the engine (ratflectors.add/edit/
-// remove); those in the configuration file are listed, not edited.
+// remove/setEnabled); those in the configuration file are listed, not
+// edited. A disabled one has no port, so it comes from ratflectors.list.
 // docs/ratflectors.md has the same guide at more length.
 let RflView = null;
 
@@ -3600,11 +3601,14 @@ const PUBLIC_RFL = [
 
 function renderRatflectors(main) {
   if (RflView && main.contains(RflView.el)) {
+    if (RflView.connected !== S.connected) {
+      drawRflForms();
+      rflLoad();
+    }
     drawRflList();
-    if (RflView.connected !== S.connected) drawRflForms();
     return;
   }
-  RflView = { add: { name: '', host: '', port: '9000', password: '' }, edit: null, err: '', msg: '', busy: false };
+  RflView = { add: { name: '', host: '', port: '9000', password: '' }, edit: null, err: '', msg: '', busy: false, apps: [] };
   RflView.list = h('div', { class: 'rfl-list' });
   RflView.forms = h('div', { class: 'posform' });
   RflView.el = h('div', { class: 'doc rflview' },
@@ -3613,8 +3617,32 @@ function renderRatflectors(main) {
     RflView.list, RflView.forms, rflGuide());
   drawRflList();
   drawRflForms();
+  rflLoad();
   main.replaceChildren(RflView.el);
   main.scrollTop = 0;
+}
+
+// The ratflectors added in the app, including disabled ones.
+async function rflLoad() {
+  if (!S.connected || !RflView) return;
+  try {
+    RflView.apps = await Engine.call('ratflectors.list', {});
+  } catch (e) {
+    RflView.apps = [];
+  }
+  drawRflList();
+}
+
+// Rows for the list: every ratflector port, then the app's ratflectors
+// that have no port (disabled, or kept off by a name clash).
+function rflRows() {
+  const rows = S.ports.filter((p) => p.kind === 'ratflector');
+  for (const a of RflView.apps || []) {
+    if (a.running) continue;
+    rows.push({ id: a.id, name: a.name, address: a.address, login: a.login, source: 'app', off: true, enabled: a.enabled });
+  }
+  // By name, so a row keeps its place when it is disabled or enabled.
+  return rows.sort((x, y) => x.name.localeCompare(y.name));
 }
 
 function drawRflList() {
@@ -3623,7 +3651,7 @@ function drawRflList() {
     V.list.replaceChildren(h('p', { class: 'muted' }, 'Connect to the engine to see, add or change ratflectors. The guide below works without it.'));
     return;
   }
-  const rfls = S.ports.filter((p) => p.kind === 'ratflector');
+  const rfls = rflRows();
   if (!rfls.length) {
     V.list.replaceChildren(h('p', { class: 'muted' }, 'No ratflectors yet. Add one below.'));
     return;
@@ -3634,15 +3662,20 @@ function drawRflList() {
       const word = PORT_WORDS[p.state] || p.state;
       const down = ['lost', 'auth_failed', 'backoff'].includes(p.state);
       const mine = p.source === 'app';
-      return h('tr', {},
+      const state = !p.off ? (down ? h('span', { class: 'st fail' }, p.detail ? `${word}: ${p.detail}` : word) : word)
+        : p.enabled ? h('span', { class: 'st fail', title: 'A port in the configuration file has this name. Remove this one, or rename the port in the file.' }, 'Not started: name in use')
+          : h('span', { class: 'faint' }, 'Disabled');
+      const btn = (label, fn) => h('button', { class: 'btn quiet', type: 'button', 'aria-label': `${label} ${p.name}`, disabled: RflView.busy ? true : null, onclick: () => fn(p) }, label);
+      return h('tr', { class: p.off && !p.enabled ? 'rfl-off' : null },
         h('td', {}, p.name),
         h('td', { class: 'addr' }, p.address || ''),
         h('td', {}, p.login ? 'Password' : 'None'),
-        h('td', { title: p.detail || '' }, down ? h('span', { class: 'st fail' }, p.detail ? `${word}: ${p.detail}` : word) : word),
+        h('td', { title: p.detail || '' }, state),
         h('td', {}, mine ? 'This app' : 'Configuration file'),
         h('td', {}, mine ? h('span', { class: 'acts' },
-          h('button', { class: 'btn quiet', type: 'button', 'aria-label': `Edit ${p.name}`, onclick: () => rflStartEdit(p) }, 'Edit'),
-          h('button', { class: 'btn quiet', type: 'button', 'aria-label': `Remove ${p.name}`, onclick: () => rflRemove(p) }, 'Remove'),
+          p.off && !p.enabled ? btn('Enable', (x) => rflSetEnabled(x, true)) : btn('Disable', (x) => rflSetEnabled(x, false)),
+          btn('Edit', rflStartEdit),
+          btn('Remove', rflRemove),
         ) : h('span', { class: 'faint', title: 'Change it in the configuration file, then restart the engine.' }, 'Edit in the file')));
     })))));
 }
@@ -3667,7 +3700,8 @@ function drawRflForms() {
 
   const E = V.edit;
   if (E) {
-    const p = S.ports.find((x) => x.id === E.id);
+    const p = rflRows().find((x) => x.id === E.id);
+    const off = p && p.off;
     kids.push(h('fieldset', {}, h('legend', {}, `Change ${E.id}`),
       field('rfl-e-host', 'Host', input(E, 'rfl-e-host', 'host')),
       field('rfl-e-port', 'Port', input(E, 'rfl-e-port', 'port', { inputmode: 'numeric', style: 'max-width:110px' })),
@@ -3679,9 +3713,9 @@ function drawRflForms() {
         onchange: (e) => { E.clear = e.target.checked; drawRflForms(); },
       }), ' Remove the password') : null),
       h('div', { class: 'pos-actions' },
-        h('button', { class: 'btn primary', type: 'button', disabled: V.busy ? true : null, onclick: rflSaveEdit }, 'Save and reconnect'),
+        h('button', { class: 'btn primary', type: 'button', disabled: V.busy ? true : null, onclick: rflSaveEdit }, off ? 'Save' : 'Save and reconnect'),
         h('button', { class: 'btn quiet', type: 'button', onclick: () => { V.edit = null; V.err = ''; drawRflForms(); } }, 'Cancel'),
-        h('p', { class: 'muted hint' }, `Saving reconnects ${E.id}. Transfers in progress on it are cancelled.`))));
+        h('p', { class: 'muted hint' }, off ? `${E.id} stays off until you enable it.` : `Saving reconnects ${E.id}. Transfers in progress on it are cancelled.`))));
   }
 
   const A = V.add;
@@ -3734,6 +3768,7 @@ async function rflCall(method, params, done) {
   V.busy = false;
   drawRflForms();
   drawRflList();
+  rflLoad();
 }
 
 function rflAdd() {
@@ -3774,9 +3809,20 @@ function rflSaveEdit() {
   const params = { id: E.id, host: E.host.trim(), tcpPort: port };
   if (E.clear) params.password = null;
   else if (E.password) params.password = E.password;
+  const off = (rflRows().find((x) => x.id === E.id) || {}).off;
   rflCall('ratflectors.edit', params, (r) => {
-    V.msg = `Saved. ${r.id} is reconnecting with the new settings.`;
+    V.msg = off ? `Saved. ${r.id} stays off until you enable it.` : `Saved. ${r.id} is reconnecting with the new settings.`;
     V.edit = null;
+  });
+}
+
+function rflSetEnabled(p, enabled) {
+  if (!enabled) {
+    const busy = [...S.transfers.values()].filter((t) => t.portId === p.id && !['done', 'failed', 'cancelled'].includes(t.state)).length;
+    if (busy && !confirm(`Disable ${p.name}? ${busy === 1 ? 'A transfer is' : `${busy} transfers are`} in progress on it and will be cancelled.`)) return;
+  }
+  rflCall('ratflectors.setEnabled', { id: p.id, enabled }, (r) => {
+    RflView.msg = enabled ? `Enabled ${r.id}. It is connecting now.` : `Disabled ${r.id}. Its settings are kept; click Enable to connect again.`;
   });
 }
 
