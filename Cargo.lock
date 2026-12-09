@@ -23,6 +23,7 @@ dependencies = [
 name = "aether-desktop"
 version = "0.3.25"
 dependencies = [
+ "aetherdv",
  "flate2",
  "reqwest",
  "rustls",
@@ -99,6 +100,8 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "nix 0.31.3",
+ "radiopost-mercury",
+ "rpmi",
  "serde",
  "serde_json",
  "serialport",
@@ -108,6 +111,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "toml 1.1.8+spec-1.1.0",
+ "toml_edit 0.25.17+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "tungstenite",
@@ -3011,6 +3015,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "radiopost-mercury"
+version = "0.1.0-beta.53"
+source = "git+https://github.com/KK4ODA/RadioPost?rev=8fc125b8b0e4481b347bfe9370888ab9e49bbbcb#8fc125b8b0e4481b347bfe9370888ab9e49bbbcb"
+dependencies = [
+ "rpmi",
+ "serde_json",
+]
+
+[[package]]
 name = "rand"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3173,6 +3186,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "rpmi"
+version = "0.1.0-beta.53"
+source = "git+https://github.com/KK4ODA/RadioPost?rev=8fc125b8b0e4481b347bfe9370888ab9e49bbbcb#8fc125b8b0e4481b347bfe9370888ab9e49bbbcb"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3493,6 +3515,8 @@ version = "1.0.154"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
 dependencies = [
+ "foldhash",
+ "indexmap 2.14.2",
  "itoa",
  "memchr",
  "serde",
@@ -4533,6 +4557,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime 1.1.2+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.4",
 ]
 

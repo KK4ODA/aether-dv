@@ -1,6 +1,6 @@
 # 11 — Analog FM mode: design note
 
-Date: 2026-10-30 (digipeaters and easy setup added the same day) · Status: **proposal for a later decision; nothing implemented**
+Date: 2026-10-30 (digipeaters and easy setup added the same day) · Status: **built as the packet port (design note 14 §2, 2026-12-09): KISS over TCP and serial, AGWPE, AX.25 UI framing and per-source decoding; Bluetooth LE, starting the modem, the frequency guard and CAT squelch are not built**
 
 Evidence tags as in `03`:
 - **[SRC]** read in source (repo@commit:file:line)

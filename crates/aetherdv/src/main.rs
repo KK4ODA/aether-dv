@@ -59,6 +59,7 @@ async fn main() {
         eprintln!("{e}");
         std::process::exit(1)
     });
+    cfg.source = Some(std::path::absolute(&cfg_path).unwrap_or_else(|_| PathBuf::from(&cfg_path)));
     if let Some(t) = token_override {
         cfg.token_file = Some(t);
     }

@@ -46,7 +46,7 @@ for view, label in re.findall(r'data-view="([a-z]+)"[^>]*>(?:<span[^>]*>[^<]*</s
     if label.strip() not in headings:
         errors.append(f'the section list has "{label.strip()}" but the manual has no "## {label.strip()}"')
 
-corpus = "\n".join(p.read_text(encoding="utf-8") for p in (UI / "app.js", UI / "index.html", UI / "radio-guides.json"))
+corpus = "\n".join(p.read_text(encoding="utf-8") for p in (UI / "app.js", UI / "profiles.js", UI / "index.html", UI / "radio-guides.json"))
 in_code = False
 for n, l in enumerate(lines, 1):
     if l.startswith("```"):

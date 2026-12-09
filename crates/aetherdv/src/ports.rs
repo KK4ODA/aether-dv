@@ -16,6 +16,10 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
+pub mod packet;
+pub mod rpmi;
+pub mod text;
+
 /// Commands to a port (from the engine, and from the radio's CI-V session).
 #[derive(Debug)]
 pub enum PortCmd {
@@ -57,6 +61,12 @@ pub enum PortCmd {
     /// Courtesy preset for a new route (the operator chose another
     /// repeater or scope); the `[port.route]` tuning still applies.
     Preset(PathPreset),
+    /// Text for a text port to transmit as it is (an flmsg ICS-213);
+    /// answered with `TextSent` naming `id`. Other ports ignore it.
+    Text {
+        id: String,
+        text: String,
+    },
 }
 
 /// How a radio port puts frames on the air. Received frames are decoded
@@ -154,7 +164,7 @@ pub fn ecc_items(wire: &[u8], cap: Option<usize>, receipts: &[u16]) -> Option<Ec
     let mut out: Vec<Vec<u8>> = Vec::new();
     for pkt in aether_fec::encode_packets(&raw, &p) {
         match out.last_mut() {
-            Some(last) if cap.map_or(true, |c| last.len() + pkt.len() <= c) => last.extend(pkt),
+            Some(last) if cap.is_none_or(|c| last.len() + pkt.len() <= c) => last.extend(pkt),
             _ => out.push(pkt),
         }
     }
@@ -290,6 +300,25 @@ pub enum PortEvt {
     /// lets it go.
     RouteCheck {
         port: String,
+    },
+    /// A text port finished transmitting (or gave up on) `PortCmd::Text`.
+    TextSent {
+        port: String,
+        id: String,
+        result: Result<(), String>,
+    },
+    /// A line of text a text port received, with its sender and addressee
+    /// when it reads `TO DE FROM: text`.
+    TextIn {
+        port: String,
+        from: Option<String>,
+        to: Option<String>,
+        body: String,
+    },
+    /// An flmsg envelope a text port received, checked or not.
+    FlmsgIn {
+        port: String,
+        wrap: Result<crate::flmsg::Wrapped, String>,
     },
     /// A burst was handed to the radio (estimated air time follows).
     Burst {
@@ -895,6 +924,7 @@ impl Persist {
             PortCmd::Send { .. }
             | PortCmd::Withdraw { .. }
             | PortCmd::PieceBytes(_)
+            | PortCmd::Text { .. }
             | PortCmd::Link(_) => {}
             PortCmd::Channel { source, busy } => tap.event(
                 "channel",
@@ -915,6 +945,7 @@ impl Persist {
             PortCmd::Send { .. }
             | PortCmd::Withdraw { .. }
             | PortCmd::PieceBytes(_)
+            | PortCmd::Text { .. }
             | PortCmd::Link(_) => false,
             PortCmd::Channel { source, busy } => {
                 if let Some(agg) = self.sense.report(*source, *busy) {
@@ -1219,7 +1250,7 @@ pub async fn run_serial(
             }
             let r = report(&mut sched, now(), unix_ms(), &persist);
             if last_report.as_ref() != Some(&r) {
-                let changed = last_report.as_ref().map_or(true, |l| {
+                let changed = last_report.as_ref().is_none_or(|l| {
                     (l.state, l.why, l.queued == 0) != (r.state, r.why, r.queued == 0)
                 });
                 if changed {

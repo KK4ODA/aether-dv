@@ -432,7 +432,7 @@ fn session(
                 && st.tx_state != Some(false)
                 && st
                     .last_tx_quiet
-                    .map_or(true, |t| t.elapsed() >= TX_POLL_QUIET)
+                    .is_none_or(|t| t.elapsed() >= TX_POLL_QUIET)
             {
                 st.last_tx_quiet = Some(Instant::now());
                 if let Err(e) = read_tx_state(r, st) {
@@ -468,7 +468,7 @@ fn session(
             } else {
                 ROUTE_EVERY
             };
-            let due = st.route_due || st.last_route.map_or(true, |t| t.elapsed() >= every);
+            let due = st.route_due || st.last_route.is_none_or(|t| t.elapsed() >= every);
             if due {
                 st.route_due = false;
                 match read_route(r, st) {

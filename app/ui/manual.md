@@ -12,11 +12,18 @@ Aether DV has two parts. The engine, `aetherdv`, owns the radios and keeps traff
 
 The Windows `.exe` installer puts the app in `%LOCALAPPDATA%\Aether DV`. The `.msi` installer puts it in `Program Files\Aether DV`. Both include the engine and the command line tools.
 
-### Write a configuration file
+### Make a profile
 
-The engine reads one configuration file in TOML format. It names your call sign, your database, and your ports. Start from an example in the `examples` folder of the source: `ic9700.toml`, `id52plus.toml`, or `tmd750.toml`. Each one explains its settings in comments.
+The engine starts from a profile: one configuration file in TOML format that names your call sign, your database, and your ports. Make one in the app under **Station**:
 
-The main settings are:
+1. Open **Station** in the section list. It works before any engine runs.
+2. Under **New profile**, enter a **Profile name** and your **Call sign**, then click **New profile**.
+3. Click **Add port**, choose the kind of port, and fill in its form. **Radio Setup** says which COM port and settings your radio needs.
+4. Click **Save and start**.
+
+See [Station](#station) for the rest. You can also write the file by hand, starting from an example in the `examples` folder of the source: `ic9700.toml`, `id52plus.toml`, or `tmd750.toml`. Each one explains its settings in comments.
+
+The main settings in the file are:
 
 - `callsign`: your call sign, with an SSID if you use one.
 - `db`: the database file. Messages, chat history, and transfers are kept there.
@@ -30,7 +37,7 @@ Relative paths are relative to the folder that holds the file. Set up the radio 
 
 ### Start the engine
 
-When the app opens without an engine, it shows the connect screen.
+When the app opens without an engine, it shows the connect screen. The quickest way to start is **Start** beside a profile under **Station**. From the connect screen:
 
 1. Enter the full path of your `.toml` file in **Configuration file**. Quotation marks around a pasted path are removed.
 2. Click **Start the engine**. The button shows **Starting…** until the engine answers.
@@ -313,11 +320,97 @@ Click **Save and use now** to apply the settings. They then replace `[gps]` and 
 
 The serial and phone methods were tested with a simulated GPS on one computer. A real GPS2IP has not been tried yet.
 
+## Station
+
+**Station** lists the profiles in a folder and edits them. A profile is the configuration file the engine starts from. The app keeps any comments written in the file, and it refuses to save a profile the engine would refuse, with the engine's reason. Profiles are edited in the desktop app only.
+
+### Profiles in a folder
+
+Profiles are kept in `Documents\Aether DV\Profiles` unless you choose another folder: enter it in **Folder** and click **Show profiles**. **Show in folder** opens the folder.
+
+Each row shows the profile, its call sign, and its number of ports, or why the engine would refuse it. The one the engine runs from says (running).
+
+- **Edit** opens the profile.
+- **Start** starts the engine from it. An engine started by the app from another profile stops first.
+- **Duplicate** makes a copy under a new name, for example to try a change.
+- **Rename** gives the profile a new name. Stop the engine before renaming the profile it runs from.
+
+To delete a profile, delete its file in the folder. **New profile** makes an empty profile with a **Profile name** and a **Call sign**, and opens it.
+
+### Editing a profile
+
+The **Station** box holds the **Call sign**, the **Database file**, the **Received files folder**, the **Receipt wait (s)**, the **Largest incoming file (KiB)**, **Record captures at start**, the **Captures folder**, and the **Engine address**. A box left empty uses the default shown in it.
+
+The **Ports** box lists the ports in order. **Edit** opens a port's form, **Up** moves it up the list, and **Remove** takes it out. To add one, choose its kind and click **Add port**. Close a port's form with **Done**.
+
+| Kind | What it connects |
+|---|---|
+| **D-STAR radio** | An Icom or Kenwood D-STAR radio on a USB or serial port: **Data port**, **Radio**, **Data mode**, **Frame format**, and an optional **CI-V port** and **Route** |
+| **Ratflector** | A D-RATS server on the internet: **Host**, **Port**, **Password**, and **Disabled** |
+| **Packet modem** | An FM radio through a sound modem or TNC, in KISS or AGWPE: see Packet modems below |
+| **HF or FM modem** | A data modem that connects to one station at a time: see HF and FM modems below |
+| **MT63 text** | Chat and ICS-213 messages as MT63 text, read by stations that use flmsg: see MT63 text below |
+
+Position and GPS are set under **My position**. The profile's own position settings are kept as written.
+
+Click **Save** to write the file. For the profile the engine runs from, **Save and restart** saves and starts the engine again, because port changes take effect at the next start. With no engine running, **Save and start** saves and starts one. **Close** goes back to the list without saving.
+
+### Packet modems
+
+A packet modem port sends Aether DV traffic through any FM radio, using a sound modem on the computer or a TNC. The modem keys the radio; set it up first with its own instructions.
+
+| Modem | **Protocol** | **Modem address** and **Modem port** |
+|---|---|---|
+| Direwolf | KISS | `127.0.0.1`, 8001 |
+| UZ7HO Soundmodem | AGWPE | `127.0.0.1`, 8000 |
+| A radio's built-in TNC, or a hardware TNC | KISS | Leave the address empty and enter the **Serial port** |
+
+- Traffic goes as AX.25 UI frames from your call sign to `DRATS`. A D-RATS station on a KISS or AGWPE port reads them, and Aether DV reads what D-RATS sends, with or without an AX.25 header.
+- AX.25 carries a call sign of at most six letters and digits, with an SSID of 0 to 15. The profile is refused if the station's call sign does not fit.
+- **Modem speed** sets the timing only: 1200 baud passes through FM repeaters; 9600 baud needs a radio's data jack and simplex.
+- **Frame format** works as on a D-STAR radio. Error-corrected frames also recover a packet the modem dropped.
+- Tick **Through an FM repeater** to leave room for voice users, as on a D-STAR repeater.
+- The timing assumes about 100 bytes a second at 1200 baud. That figure is an estimate until it is measured on the air.
+
+### HF and FM modems
+
+An HF or FM modem port carries Aether DV traffic through a data modem: Aether HF, VARA HF, VARA FM, Mercury, or Data2G. Aether DV drives the modem through RadioPost's modem interface (RPMI), the way RadioPost does. The station at the other end must run Aether DV and the same modem.
+
+1. Start the modem program and set it up for your radio with its own instructions. Leave its host port at 8300 unless you need another.
+2. Add a port of kind **HF or FM modem**, choose the **Modem**, and enter the **Modem address** if it is not `127.0.0.1:8300`.
+3. Save and restart. The plate shows the modem's name when it is reached.
+
+- The modem makes a connection to one station at a time. When something is waiting for a station, Aether DV calls it, sends, and hangs up after **Hang up after (s)** with nothing to send or receive (60 seconds by default). Traffic for another station waits until the link has been quiet for 2 seconds.
+- A call that fails, because the station does not answer, fails what was waiting for it with the modem's reason. A message then shows **Failed** and can be retried or sent through a relay; a chat line shows **Not sent**.
+- Chat to everyone needs a modem that carries broadcasts. Where it does not, the plate says one station at a time, and such a line shows **Not sent**.
+- **Answer calls** lets other stations call this one. Clear it to call out only.
+- **Aether HF** uses Aether HF's VARA-compatible port. To use Aether HF's own interface, with its broadcasts, run RadioPost's `radiopost-aether` adapter and choose **An RPMI adapter already running**.
+- The modem corrects errors and resends, so frames go plain. Receipts for messages and files work as on any other port.
+
+### MT63 text
+
+An MT63 text port sends chat lines and ICS-213 messages as text in MT63, the mode many ARES and RACES groups use with flmsg on FM voice channels. Aether DV writes and reads flmsg's message format itself, so a station running flmsg reads a message from Aether DV, and Aether DV puts one from flmsg in its Inbox. No flmsg is needed on this computer.
+
+The modem is fldigi, or a modem that carries broadcasts through RPMI:
+
+1. In fldigi, leave XML-RPC on (port 7362 by default). Do not run flmsg against the same fldigi: both read the received text and each loses what the other takes.
+2. Add a port of kind **MT63 text** and choose the **Mode**. MT63-2000 long interleave is the usual choice on FM; MT63-1000 short is common on HF.
+3. Send a message with **Send via** set to this port. The other station must use the same mode.
+
+- A chat line goes as `CQ DE KK4ODA: text`, or with the station's call sign in place of CQ. Received text appears in the port's chat tab, under the sending station when the line has that form.
+- An ICS-213 goes in flmsg's format. MT63 acknowledges nothing, so the message ends **Unconfirmed** in Sent. Ask the other station to confirm by voice or by chat.
+- MT63 carries plain characters only. Curly quotes and dashes are sent as plain ones, and other characters as `?`; the log says when that happened.
+- Received flmsg messages are checked against their checksum. A damaged one is reported in the log and not stored. Forms other than ICS-213 are saved as files in the received forms folder.
+- Files do not go over this port.
+- Before sending, the port waits up to a minute while fldigi hears a signal above its squelch level.
+
+Ratflectors added, changed, disabled or removed under **Ratflectors** are written to the running profile at once. Close the profile and open it again to see them in **Station**. Ratflectors that earlier versions kept apart from the file are moved into the profile at the first start.
+
 ## Ratflectors
 
 A ratflector relays D-RATS traffic between stations over the internet. Every station connected to one hears every other, as on a shared channel. Nothing is stored for stations that are not connected.
 
-Ratflectors added in the app have **Disable**, **Edit**, and **Remove**. Those in the configuration file show **Edit in the file**.
+Each ratflector has **Disable**, **Edit**, and **Remove**. Changes are written to the profile the engine runs from, so they last after a restart. An engine started with no file, such as one inside a test program, keeps them in its database instead, and shows ratflectors from its own configuration with **Edit in the file**.
 
 **Disable** disconnects a ratflector and keeps its settings. Its plate and chat tab go away, and it is no longer offered in **Send via**. The list shows it as **Disabled**, with **Enable** to connect again. It stays disabled after a restart. Disabling cancels transfers in progress on it, and the app asks first when there are any. Chat lines waiting on it are marked as not sent.
 

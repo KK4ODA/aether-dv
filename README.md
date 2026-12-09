@@ -10,13 +10,15 @@ Aether DV exists because of D-RATS and the people who built and maintain it; see
 
 ## Why try it
 
-Aether DV does what a D-RATS station does: chat, ping, files, ICS-213 messages, positions, and ratflectors. A D-RATS station at the other end needs no change. On top of that it has:
+Aether DV does what a D-RATS station does: chat, ping, files, ICS-213 messages, positions, ratflectors, and packet radio through a TNC or sound modem. A D-RATS station at the other end needs no change. On top of that it has:
 
 - **Repeater awareness.** It reads your radio's UR, R1 and R2 over CI-V and holds data until they send it where you meant: the repeater only, or its linked reflector. It never resends a gateway link command.
 - **It waits for voice users.** On the IC-9700 it hears voice on the channel within half a second and holds data until it ends.
 - **Error-corrected frames** for weak paths. In simulation at 1 bad bit in 100, 98 % of chat lines got through, against none as plain D-RATS frames.
 - **Delivery receipts.** A chat line, ICS-213 message or file sent to another Aether DV station shows **Delivered** once that station has it, with the time.
 - **Store-and-forward relays.** Send an ICS-213 through a well-placed station to one you cannot reach. The relay holds it until the addressee is heard, with limits that protect the radio channel, and the receipt comes back to you.
+- **More ways onto the air.** HF and FM data modems (VARA HF, VARA FM, Mercury, Aether HF) through RadioPost's modem interface, and MT63 text that flmsg stations read, with no flmsg needed.
+- **Setup in the app.** **Station** makes and edits the station's profile, its ports included, so no one edits a configuration file.
 - **Honest status.** Nothing is called delivered unless the other station said so.
 - **It picks up after a crash.** Queued chat, messages and transfers are resumed or clearly failed at the next start.
 - **An ICS-309 Communications Log** from the station's own record of chat, messages and files, to print or open in a spreadsheet.

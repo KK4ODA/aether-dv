@@ -11,11 +11,11 @@ Open **Ratflectors** in the left rail and fill in **Add a ratflector**:
 - **Port**: the TCP port, nearly always `9000`.
 - **Password**: only if the ratflector's operator gave you one. The user name sent is your call sign.
 
-Click **Add and connect**. The port connects at once and its plate appears at the top of the window; no restart is needed. The app keeps the ratflector in its database and connects to it each time the engine starts.
+Click **Add and connect**. The port connects at once and its plate appears at the top of the window; no restart is needed. The app writes the ratflector into the profile the engine runs from (its configuration file) and connects to it each time the engine starts.
 
 **Edit** changes the host, port or password and reconnects. **Remove** disconnects and forgets it. **Disable** disconnects it and keeps its settings, through restarts, until **Enable** connects it again; editing a disabled one leaves it disabled. Remove, Disable and an edit that reconnects all cancel the port's transfers in progress, and chat lines still waiting on it are marked failed.
 
-Ratflectors written in the configuration file (`[[port]]` with `kind = "ratflector"`) are listed too, marked "In the configuration file". The app does not change the file: edit it there and restart the engine. A ratflector added in the app cannot take the name of a port in the file.
+Every ratflector in the profile (`[[port]]` with `kind = "ratflector"`) can be changed, disabled and removed in the app, which writes the change into the file and keeps its comments (design note 14 §1.3). A disabled one has `disabled = true`. Versions 0.3.21 to 0.3.25 kept ratflectors added in the app in the database; the first start of a later version moves them into the profile. A new ratflector cannot take the name of another port.
 
 ## Public ratflectors
 

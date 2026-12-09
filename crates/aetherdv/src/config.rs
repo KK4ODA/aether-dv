@@ -94,6 +94,11 @@ pub struct Config {
     pub gps: Option<GpsConfig>,
     #[serde(default, rename = "port")]
     pub ports: Vec<PortConfig>,
+    /// The file this configuration was read from, if any (set by the
+    /// caller). Ratflector changes made in the app are written back to it
+    /// (design note 14 §1.3).
+    #[serde(skip)]
+    pub source: Option<PathBuf>,
 }
 
 /// A CI-V port for reading (and, if allowed, setting) the radio's DV Fast
@@ -459,6 +464,9 @@ pub enum PortConfig {
         #[serde(default = "default_rfl_port")]
         tcp_port: u16,
         password: Option<String>,
+        /// Kept in the profile but not connected (**Disable** in the app).
+        #[serde(default)]
+        disabled: bool,
     },
     Serial {
         name: String,
@@ -509,6 +517,82 @@ pub enum PortConfig {
         #[serde(default)]
         route: Option<RouteConfig>,
     },
+    /// Text in MT63 through fldigi or an RPMI modem (design note 14 §4).
+    Text {
+        name: String,
+        /// fldigi (default) or rpmi.
+        #[serde(default = "default_fldigi")]
+        modem: String,
+        /// fldigi's XML-RPC address, or the RPMI adapter's.
+        address: Option<String>,
+        /// fldigi's mode name: MT63-2KL (default), MT63-1KS…
+        #[serde(default = "default_mt63")]
+        mode: String,
+    },
+    /// An HF or FM data modem through RPMI (design note 14 §3).
+    Rpmi {
+        name: String,
+        /// aether, vara-hf, vara-fm, mercury, data2g or adapter.
+        modem: String,
+        /// The modem's command port (or, for `adapter`, the RPMI adapter).
+        address: Option<String>,
+        /// Hz, where the modem offers a choice (VARA HF: 500, 2300, 2750).
+        bandwidth: Option<i64>,
+        /// Hang up after this many seconds with nothing to send or receive.
+        #[serde(default = "default_idle_s")]
+        idle_s: u64,
+        /// Answer calls to this station.
+        #[serde(default = "default_true")]
+        listen: bool,
+    },
+    /// An FM radio through a sound modem or TNC (design note 14 §2).
+    Packet {
+        name: String,
+        /// `kiss` (default) or `agwpe`.
+        #[serde(default = "default_kiss")]
+        protocol: String,
+        /// The modem's address for KISS or AGWPE over TCP.
+        host: Option<String>,
+        /// Default 8001 (Direwolf's KISS), 8000 for AGWPE.
+        tcp_port: Option<u16>,
+        /// KISS over a serial port instead of TCP (a radio's TNC).
+        serial: Option<String>,
+        #[serde(default = "default_baud")]
+        baud: u32,
+        /// AGWPE: the modem's radio port, 0 for the first.
+        #[serde(default)]
+        agw_port: u8,
+        /// `afsk1200` (default) or `g3ruh9600`: timing only.
+        #[serde(default = "default_afsk")]
+        modem: String,
+        #[serde(default)]
+        digipeaters: Vec<String>,
+        /// KISS TXDELAY sent at connect; unset leaves the TNC's own.
+        txdelay_ms: Option<u32>,
+        #[serde(default = "default_link")]
+        link: String,
+        #[serde(default = "default_chat_sends")]
+        chat_sends: u32,
+        /// Through an FM repeater: the repeater courtesy preset.
+        #[serde(default)]
+        repeater: bool,
+    },
+}
+
+fn default_fldigi() -> String {
+    "fldigi".into()
+}
+fn default_mt63() -> String {
+    "MT63-2KL".into()
+}
+fn default_idle_s() -> u64 {
+    60
+}
+fn default_kiss() -> String {
+    "kiss".into()
+}
+fn default_afsk() -> String {
+    "afsk1200".into()
 }
 
 fn default_rfl_port() -> u16 {
@@ -534,9 +618,58 @@ fn default_flow() -> String {
 }
 
 impl PortConfig {
+    /// A packet port's settings, against the station's call sign.
+    fn check_packet(&self, callsign: &str) -> Result<(), String> {
+        let PortConfig::Packet {
+            name,
+            protocol,
+            host,
+            serial,
+            modem,
+            digipeaters,
+            link,
+            chat_sends,
+            ..
+        } = self
+        else {
+            return Ok(());
+        };
+        let bad = |m: String| Err(format!("port {name}: {m}"));
+        match (protocol.as_str(), host, serial) {
+            ("kiss", Some(_), None) | ("kiss", None, Some(_)) | ("agwpe", Some(_), None) => {}
+            ("kiss", ..) => return bad("a KISS port needs host (TCP) or serial, not both".into()),
+            ("agwpe", ..) => return bad("an AGWPE port needs host, and no serial".into()),
+            _ => return bad("protocol must be kiss or agwpe".into()),
+        }
+        if !["afsk1200", "g3ruh9600"].contains(&modem.as_str()) {
+            return bad("modem must be afsk1200 or g3ruh9600".into());
+        }
+        if crate::ports::LinkMode::parse(link).is_none() {
+            return bad("link must be ecc or drats".into());
+        }
+        if *chat_sends > crate::engine::MAX_CHAT_SENDS {
+            return bad("chat_sends must be 0 to 3".into());
+        }
+        if digipeaters.len() > 8 {
+            return bad("at most 8 digipeaters".into());
+        }
+        for c in std::iter::once(callsign).chain(digipeaters.iter().map(String::as_str)) {
+            if crate::ports::packet::ax25_addr(c, false, false).is_none() {
+                return bad(format!(
+                    "AX.25 cannot carry {c}: at most 6 letters and digits, and an SSID of 0 to 15"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn name(&self) -> &str {
         match self {
-            PortConfig::Ratflector { name, .. } | PortConfig::Serial { name, .. } => name,
+            PortConfig::Ratflector { name, .. }
+            | PortConfig::Serial { name, .. }
+            | PortConfig::Packet { name, .. }
+            | PortConfig::Rpmi { name, .. }
+            | PortConfig::Text { name, .. } => name,
         }
     }
 }
@@ -587,6 +720,35 @@ impl Config {
             ));
         }
         for p in &c.ports {
+            if let PortConfig::Packet { .. } = p {
+                p.check_packet(&c.callsign).map_err(ConfigError::Invalid)?;
+            }
+            if let PortConfig::Text {
+                name,
+                modem,
+                address,
+                mode,
+            } = p
+            {
+                crate::ports::text::TextModem::from_config(modem, address.as_deref(), mode)
+                    .map_err(|e| ConfigError::Invalid(format!("port {name}: {e}")))?;
+            }
+            if let PortConfig::Rpmi {
+                name,
+                modem,
+                address,
+                idle_s,
+                ..
+            } = p
+            {
+                crate::ports::rpmi::Modem::from_config(modem, address.as_deref())
+                    .map_err(|e| ConfigError::Invalid(format!("port {name}: {e}")))?;
+                if !(10..=3600).contains(idle_s) {
+                    return Err(ConfigError::Invalid(format!(
+                        "port {name}: idle_s must be 10 to 3600"
+                    )));
+                }
+            }
             if let PortConfig::Serial {
                 civ: Some(civ),
                 profile,

@@ -643,9 +643,7 @@ async fn capture_records_civ_frames_timeline_and_key_up() {
     // Key-up follows the burst; key-down follows key-up.
     let t_of = |k: &str, on: Option<bool>| {
         recs.iter().find_map(|r| match r {
-            Record::Event { t, kind, data }
-                if kind == k && on.map_or(true, |o| data["on"] == o) =>
-            {
+            Record::Event { t, kind, data } if kind == k && on.is_none_or(|o| data["on"] == o) => {
                 Some(*t)
             }
             _ => None,
@@ -726,10 +724,16 @@ async fn radio_test_session_writes_one_bundle_with_a_summary() {
         "Transmissions (1)",
         "R1 \"W4DOC  B\" R2 \"\" (duplex on; read over CI-V)",
         "Received (1 burst)",
-        "channel {\"busy\":\"voice\"",
     ] {
         assert!(summary.contains(want), "summary lacks {want:?}:\n{summary}");
     }
+    // Key order in the event's JSON is not fixed.
+    assert!(
+        summary
+            .lines()
+            .any(|l| l.contains("channel {") && l.contains("\"busy\":\"voice\"")),
+        "summary lacks the voice channel event:\n{summary}"
+    );
     let path = std::path::PathBuf::from(done["path"].as_str().unwrap());
     assert!(path
         .file_name()

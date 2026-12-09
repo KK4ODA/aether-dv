@@ -33,6 +33,7 @@ mod receipts;
 mod recovery;
 mod relay;
 mod repeater;
+mod text;
 use crate::capture::Tap;
 pub use diag::DiagCmd;
 pub use log::{Ics309, LogCmd, LogQuery, LOG_ROW_LIMIT};
@@ -312,6 +313,23 @@ pub fn arq_config(path_kind: &str, repeater: bool) -> SenderConfig {
             c.rto_initial = 5_000;
             c.rto_min = 1_000;
         }
+        "rf_link" => {
+            // The modem corrects errors and retries; an over on HF can
+            // take most of a minute, so the first wait is long.
+            c.block_size = 1024;
+            c.path_rate_bps = u32::MAX;
+            c.per_over_ms = 0;
+            c.rto_initial = 60_000;
+            c.rto_min = 5_000;
+        }
+        "rf_packet" => {
+            // About 100 B/s at 1200 baud; a 200-byte block is one UI
+            // frame with its D-RATS envelope.
+            c.block_size = 200;
+            c.window = 8;
+            c.path_rate_bps = 100;
+            c.rto_initial = 15_000;
+        }
         "rf_fast" => {
             c.block_size = 512;
             c.path_rate_bps = 350;
@@ -448,6 +466,9 @@ struct Engine {
     recovery: Option<recovery::Recovery>,
     /// Ratflectors added in the app.
     app_rfls: Vec<ratflectors::AppRatflector>,
+    /// The profile the engine started from: ratflector changes are written
+    /// to it (design note 14 §1.3).
+    profile_path: Option<PathBuf>,
     /// End-to-end receipts for messages and files (ADR-0012).
     delivery: delivery::Delivery,
     /// Store-and-forward relaying of messages (design note 13).
@@ -604,6 +625,30 @@ impl Engine {
                 result,
             } => self.on_radio_mode(&port, action, result),
             PortEvt::Sched { port, report } => self.on_sched(port, report).await,
+            PortEvt::TextSent { port, id, result } => self.on_text_sent(&port, &id, result),
+            PortEvt::TextIn {
+                port,
+                from,
+                to,
+                body,
+            } => {
+                if let Some(f) = &from {
+                    self.apply(Effect::Heard {
+                        port: port.clone(),
+                        callsign: f.clone(),
+                    })
+                    .await;
+                }
+                self.apply(Effect::Chat {
+                    port,
+                    src: from.unwrap_or_else(|| "?".into()),
+                    dst: to.unwrap_or_else(|| aether_ddt2::session::CQCQCQ.into()),
+                    kind: "text",
+                    body,
+                })
+                .await;
+            }
+            PortEvt::FlmsgIn { port, wrap } => self.on_flmsg(&port, wrap),
             PortEvt::RouteCheck { port } => self.on_route_check(&port).await,
             PortEvt::Burst { port, air_ms, .. } => {
                 // Transfer timers wait until the radio has taken the whole
@@ -746,6 +791,7 @@ impl Engine {
                     "engineVersion": crate::station::VERSION, "apiVersion": crate::api::API_VERSION,
                     "profile": self.station.callsign, "uptimeMs": self.started.elapsed().as_millis() as u64,
                     "filesDir": self.files_dir,
+                    "profilePath": self.profile_path,
                     "ownPosition": self.own_position.as_ref().map(|p| json!({ "lat": p.lat, "lon": p.lon, "comment": p.comment })),
                     "gps": self.gps.as_ref().map(positions::GpsState::json),
                 })));
@@ -1327,6 +1373,12 @@ impl Engine {
         message_id: Option<String>,
     ) -> Result<Value, ApiError> {
         let peer = self.check_peer(port, peer)?;
+        if self.is_text_port(port) {
+            return Err(ApiError::new(
+                E_INVALID,
+                "a text port carries chat lines and ICS-213 messages only, not files",
+            ));
+        }
         let cfg = self.port_arq_config(port);
         let now = self.now();
         let (key, effs) = self
@@ -1459,7 +1511,19 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
     let mut ports = HashMap::new();
     let now = unix_ms();
     let mut start_notes: Vec<(String, String)> = Vec::new();
-    for pc in &cfg.ports {
+    // Ratflectors in a profile are the app's to edit (design note 14 §1.3):
+    // the ratflector module opens them, after these ports. Without a file,
+    // a disabled one is simply not started.
+    let file_rfls: Vec<ratflectors::AppRatflector> = cfg
+        .ports
+        .iter()
+        .filter(|_| cfg.source.is_some())
+        .filter_map(ratflectors::AppRatflector::from_config)
+        .collect();
+    for pc in cfg.ports.iter().filter(|p| match p {
+        PortConfig::Ratflector { disabled, .. } => cfg.source.is_none() && !disabled,
+        _ => true,
+    }) {
         // Repeater ports: the repeater chosen in the app, if the
         // configuration file's route hasn't changed since (docs/10 §4.12).
         let (route_now, book) = match pc {
@@ -1521,6 +1585,9 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         };
         let (kind, path_kind, row_kind, profile) = match pc {
             PortConfig::Ratflector { .. } => ("ratflector", "internet", "ratflector", None),
+            PortConfig::Packet { .. } => ("packet", "rf_packet", "radio_packet", None),
+            PortConfig::Rpmi { .. } => ("rpmi", "rf_link", "modem_rpmi", None),
+            PortConfig::Text { .. } => ("text", "rf_text", "modem_text", None),
             PortConfig::Serial { mode, profile, .. } => (
                 "serial",
                 if mode == "fast" { "rf_fast" } else { "rf_slow" },
@@ -1551,6 +1618,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 host,
                 tcp_port,
                 password,
+                ..
             } => {
                 let params = RflParams {
                     tap: tap.clone(),
@@ -1605,7 +1673,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                         duty_window_s: rc.duty_window_s,
                         piece_gap_ms: rc.piece_gap_ms,
                     },
-                    infer_voice: route.as_ref().map_or(true, |r| r.infer_voice),
+                    infer_voice: route.as_ref().is_none_or(|r| r.infer_voice),
                     start_held: !crate::route::Guard::new(r.clone(), civ_capable, 30)
                         .gate(0)
                         .is_open(),
@@ -1616,13 +1684,96 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 };
                 tokio::spawn(run_serial(params, rx, evt_tx.clone()));
             }
+            PortConfig::Packet {
+                name,
+                protocol,
+                host,
+                tcp_port,
+                serial,
+                baud,
+                agw_port,
+                modem,
+                digipeaters,
+                txdelay_ms,
+                link,
+                repeater,
+                ..
+            } => {
+                use crate::ports::packet::{packet_profile, run_packet, PacketParams, Transport};
+                let transport = match (protocol.as_str(), host, serial) {
+                    ("agwpe", Some(host), _) => Transport::AgwTcp {
+                        host,
+                        port: tcp_port.unwrap_or(8000),
+                        radio: agw_port,
+                    },
+                    (_, _, Some(path)) => Transport::KissSerial { path, baud },
+                    (_, host, None) => Transport::KissTcp {
+                        host: host.unwrap_or_else(|| "127.0.0.1".into()),
+                        port: tcp_port.unwrap_or(8001),
+                    },
+                };
+                let params = PacketParams {
+                    tap: tap.clone(),
+                    name,
+                    callsign: cfg.callsign.clone(),
+                    transport,
+                    digipeaters,
+                    txdelay_ms,
+                    profile: packet_profile(&modem, repeater),
+                    link: LinkMode::parse(&link).unwrap_or(LinkMode::Ecc),
+                };
+                tokio::spawn(run_packet(params, rx, evt_tx.clone()));
+            }
+            PortConfig::Rpmi {
+                name,
+                modem,
+                address,
+                bandwidth,
+                idle_s,
+                listen,
+            } => {
+                use crate::ports::rpmi::{run_rpmi, Modem, RpmiParams};
+                let params = RpmiParams {
+                    tap: tap.clone(),
+                    name,
+                    callsign: cfg.callsign.clone(),
+                    modem: Modem::from_config(&modem, address.as_deref())
+                        .expect("checked when the configuration was read"),
+                    bandwidth,
+                    idle_ms: idle_s * 1000,
+                    listen,
+                    app: format!("Aether DV {}", crate::station::VERSION),
+                };
+                tokio::spawn(run_rpmi(params, rx, evt_tx.clone()));
+            }
+            PortConfig::Text {
+                name,
+                modem,
+                address,
+                mode,
+            } => {
+                use crate::ports::text::{run_text, TextModem, TextParams};
+                let params = TextParams {
+                    tap: tap.clone(),
+                    name,
+                    callsign: cfg.callsign.clone(),
+                    modem: TextModem::from_config(&modem, address.as_deref(), &mode)
+                        .expect("checked when the configuration was read"),
+                    app: format!("Aether DV {}", crate::station::VERSION),
+                };
+                tokio::spawn(run_text(params, rx, evt_tx.clone()));
+            }
         }
         let link_mode = match pc {
-            PortConfig::Serial { link, .. } => Some(LinkMode::parse(link).unwrap_or(LinkMode::Ecc)),
+            PortConfig::Serial { link, .. } | PortConfig::Packet { link, .. } => {
+                Some(LinkMode::parse(link).unwrap_or(LinkMode::Ecc))
+            }
             _ => None,
         };
         let chat_sends = match pc {
-            PortConfig::Serial { chat_sends, .. } => *chat_sends,
+            PortConfig::Serial { chat_sends, .. } | PortConfig::Packet { chat_sends, .. } => {
+                *chat_sends
+            }
             _ => 0,
         };
         let civ_model = match pc {
@@ -1715,7 +1866,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         "filesDir": files_dir, "captureDir": capture_dir, "captureAtStart": cfg.capture,
         "maxIncomingKib": cfg.max_incoming_kib,
         "ports": cfg.ports.iter().map(|p| match p {
-            PortConfig::Ratflector { name, host, tcp_port, password } => json!({
+            PortConfig::Ratflector { name, host, tcp_port, password, .. } => json!({
                 "kind": "ratflector", "name": name, "host": host, "tcpPort": tcp_port,
                 "password": password.as_ref().map(|_| "(set, not included)"),
             }),
@@ -1724,6 +1875,18 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 "profile": profile, "mode": mode, "flow": flow, "link": link, "chatSends": chat_sends,
                 "route": route.as_ref().map(|r| json!({ "via": r.via, "repeater": r.repeater, "scope": r.scope, "recheckMin": r.recheck_min, "inferVoice": r.infer_voice, "answerBroadcast": r.answer_broadcast })),
                 "civ": civ.as_ref().map(|c| json!({ "path": c.path, "baud": c.baud, "addr": c.addr, "allowSet": c.allow_set })),
+            }),
+            PortConfig::Text { name, modem, address, mode } => json!({
+                "kind": "text", "name": name, "modem": modem, "address": address, "mode": mode,
+            }),
+            PortConfig::Rpmi { name, modem, address, bandwidth, idle_s, listen } => json!({
+                "kind": "rpmi", "name": name, "modem": modem, "address": address,
+                "bandwidth": bandwidth, "idleS": idle_s, "listen": listen,
+            }),
+            PortConfig::Packet { name, protocol, host, tcp_port, serial, agw_port, modem, digipeaters, link, repeater, .. } => json!({
+                "kind": "packet", "name": name, "protocol": protocol, "host": host, "tcpPort": tcp_port,
+                "serial": serial, "agwPort": agw_port, "modem": modem, "digipeaters": digipeaters,
+                "link": link, "repeater": repeater,
             }),
         }).collect::<Vec<_>>(),
     });
@@ -1763,10 +1926,11 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         receipts: receipts::Receipts::new(cfg.receipt_wait_s),
         recovery: None,
         app_rfls: Vec::new(),
+        profile_path: cfg.source.clone(),
         delivery: delivery::Delivery::new(cfg.receipt_wait_s, known_aether),
         relay: relay::Relay::default(),
     };
-    engine.open_app_ratflectors();
+    engine.open_app_ratflectors(file_rfls);
     engine.load_relay_settings();
     for (port, note) in start_notes {
         engine.log("info", Some(&port), &note);

@@ -86,8 +86,20 @@ def main():
            lambda: x("UPDATE transfers SET receipt_at=?, receipt_by='W1AW' WHERE id='t2'", (NOW,)), False)
     expect("STRICT typing: text receipt time rejected",
            lambda: x("UPDATE transfers SET receipt_at='soon' WHERE id='t2'"), True)
+    expect("a packet port is a port kind (0003)",
+           lambda: x("INSERT INTO ports(id,kind,name,config,created_at,updated_at) VALUES ('FM','radio_packet','FM','{}',?,?)", (NOW, NOW)), False)
+    expect("an RPMI modem port is a port kind (0003)",
+           lambda: x("INSERT INTO ports(id,kind,name,config,created_at,updated_at) VALUES ('HF','modem_rpmi','HF','{}',?,?)", (NOW, NOW)), False)
+    expect("an unknown port kind is refused (0003)",
+           lambda: x("INSERT INTO ports(id,kind,name,config,created_at,updated_at) VALUES ('Q','teleport','Q','{}',?,?)", (NOW, NOW)), True)
+    expect("a packet port needs no radio profile (0003)",
+           lambda: x("INSERT INTO ports(id,kind,name,profile_id,config,created_at,updated_at) VALUES ('P2','radio_packet','P2','x','{}',?,?)", (NOW, NOW)), True)
+    expect("message events take the new path kinds (0003)",
+           lambda: x("INSERT INTO message_events(message_id,at,state,path_kind) SELECT id,?, 'sending','rf_link' FROM messages LIMIT 1", (NOW,)), False)
+    expect("message events stay append-only after the rebuild (0003)",
+           lambda: x("DELETE FROM message_events"), True)
     v = x("SELECT max(version) FROM schema_migrations").fetchone()[0]
-    checks.append((v == 2, "schema_migrations records version 2", f"version={v}"))
+    checks.append((v == 3, "schema_migrations records version 3", f"version={v}"))
 
     failed = 0
     for ok, name, detail in checks:

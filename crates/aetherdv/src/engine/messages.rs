@@ -425,6 +425,10 @@ impl Engine {
         if !self.ports.contains_key(&port) {
             return Err(ApiError::new(E_NOT_FOUND, format!("no port {port}")));
         }
+        // A text port sends flmsg's text, one way (design note 14 §4).
+        if self.is_text_port(&port) {
+            return self.send_message_text(&port, &m).await;
+        }
         let mut form = Form::parse(&m.xml).map_err(form_err)?;
         // Our own messages ask for an end-to-end receipt (ADR-0012); a
         // draft from before 0.3.25 lacks the request.

@@ -700,7 +700,7 @@ impl Scheduler {
         if self.queued() == 0 {
             let quiet = self
                 .last_rx
-                .map_or(true, |rx| now >= rx + self.profile.rx_quiet_ms);
+                .is_none_or(|rx| now >= rx + self.profile.rx_quiet_ms);
             if quiet {
                 self.state = State::Idle;
                 self.deadline = None;

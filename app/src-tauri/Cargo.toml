@@ -12,6 +12,8 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# Profiles (design note 14 §1): read, written and checked by the engine's own code.
+aetherdv = { path = "../../crates/aetherdv" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tauri = { version = "2", features = [] }

@@ -380,6 +380,13 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* ---- Ratflectors ---- */
 .rflview > * { max-width: 900px; }
+/* ---- Station (profiles) ---- */
+.profview > * { max-width: 900px; }
+.profview .lede { color: var(--text-2); margin: 0 0 var(--s5); max-width: 68ch; }
+.profview td.actions { white-space: nowrap; text-align: right; }
+.profview .portform { margin: var(--s4) 0; padding: var(--s3) var(--s5); background: var(--bg-sunken); border-radius: var(--r-md); }
+.profview .portform h3 { margin: var(--s2) 0; }
+.profview .pos-actions select { width: auto; }
 .rflview .lede { color: var(--text-2); margin: 0 0 var(--s5); max-width: 68ch; }
 .rflview .rfl-list { margin-bottom: var(--s5); }
 .rflview .acts { display: inline-flex; gap: var(--s2); }

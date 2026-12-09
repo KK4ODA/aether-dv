@@ -307,3 +307,89 @@ async fn a_disabled_ratflector_is_kept_off_until_enabled() {
     .await;
     assert_eq!(got.data["body"], "club is back");
 }
+
+/// Design note 14 §1.3: an engine started from a profile keeps every
+/// ratflector in that file, edits it there with its comments kept, and
+/// moves the ones an older version kept in the database into it.
+#[tokio::test]
+async fn an_engine_started_from_a_profile_keeps_its_ratflectors_in_the_file() {
+    let srv = Server::start("127.0.0.1:0", ServerConfig::default())
+        .await
+        .unwrap();
+    let port = srv.local_addr.port();
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("a.db");
+    // What 0.3.25 left in the database.
+    {
+        let store = aether_store::Store::open(Some(&db)).unwrap();
+        store
+            .set_setting(
+                "ratflectors",
+                &format!(r#"[{{"name":"club","host":"127.0.0.1","tcpPort":{port}}}]"#),
+                1,
+            )
+            .unwrap();
+    }
+    let file = dir.path().join("bench.toml");
+    let text = format!(
+        "# Bench station\ncallsign = \"KK4ODA\"\ndb = {:?}\n\n# The home ratflector\n[[port]]\nkind = \"ratflector\"\nname = \"net\"\nhost = \"127.0.0.1\"\ntcp_port = {port}   # private\n",
+        db.to_str().unwrap()
+    );
+    std::fs::write(&file, &text).unwrap();
+    let mut cfg = Config::parse(&text).unwrap();
+    cfg.source = Some(file.clone());
+    let a = engine::start(&cfg).unwrap();
+    let mut a_ev = a.events.subscribe();
+
+    // Moved into the file, and both run.
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        saved.contains("# The home ratflector") && saved.contains("# private"),
+        "{saved}"
+    );
+    assert!(saved.contains("name = \"club\""), "{saved}");
+    let names: Vec<String> = rfl_list(&a)
+        .await
+        .iter()
+        .map(|r| r["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(names, ["net", "club"]);
+    for id in ["net", "club"] {
+        wait_for(&mut a_ev, "up", |e| {
+            e.topic == "port.state" && e.data["portId"] == id && e.data["state"] == "up"
+        })
+        .await;
+    }
+
+    // The file's own ratflector can now be disabled, changed and removed.
+    set_enabled(&a, "net", false).await.unwrap();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("disabled = true"), "{saved}");
+    assert!(!ports(&a).await.iter().any(|p| p["id"] == "net"));
+    ask(&a, |reply| Cmd::RatflectorEdit {
+        id: "club".into(),
+        host: "localhost".into(),
+        tcp_port: port,
+        password: Some(Some("s3cret".into())),
+        reply,
+    })
+    .await
+    .unwrap();
+    let c = Config::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(c.ports.iter().any(|p| matches!(p,
+        aetherdv::config::PortConfig::Ratflector { name, host, password: Some(pw), .. }
+            if name == "club" && host == "localhost" && pw == "s3cret")));
+    ask(&a, |reply| Cmd::RatflectorRemove {
+        id: "net".into(),
+        reply,
+    })
+    .await
+    .unwrap();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(!saved.contains("name = \"net\""), "{saved}");
+    assert!(saved.contains("# Bench station"));
+
+    // The database list is empty now, so nothing moves twice.
+    let store = aether_store::Store::open(Some(&db)).unwrap();
+    assert_eq!(store.setting("ratflectors").unwrap().as_deref(), Some("[]"));
+}

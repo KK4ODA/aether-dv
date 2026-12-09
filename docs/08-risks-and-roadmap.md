@@ -109,6 +109,12 @@ C1 and C3–C4 need a D-RATS station and the owner's radios, and C6 needs the ha
 - An ICS-309 Communications Log, part of E3. Simulated.
 - The hardware checks for all three are in `docs/bench-tests-emcomm.md`.
 
+**Status 2026-12-09 (profiles and ports, design note 14, at the owner's request):**
+- Profiles in the app (**Station**), with ratflectors kept in the profile. Part of E3. Simulated.
+- Packet ports (KISS and AGWPE), the analog FM mode of design note 11 without Bluetooth LE. Simulated.
+- RPMI ports for HF and FM data modems (VARA HF and FM, Mercury, Data2G, Aether HF), and MT63 text ports with flmsg's ICS-213, through fldigi or RPMI. Simulated.
+- The hardware checks are in `docs/bench-tests-ports.md`.
+
 ### Phase F — Ratflector server and release
 - F1 `aetherdv-rfd`: legacy-compatible (I against D-RATS 0.4.2 clients); loop suite passes; 200 simulated clients on a Raspberry Pi 4 at <30 % CPU; graceful restart.
 - F2 Packaging: MSI, DMG (signed and notarised), AppImage + deb + rpm, arm64/armv7 server builds; reproducible builds; signed update notifications; config and DB migrations tested across versions.

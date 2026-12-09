@@ -220,7 +220,14 @@ impl Engine {
 
     /// Whether a station that sent us `obj` should get a receipt.
     pub(super) fn owes_receipt(&self, port: &str, peer: &str, asked: bool, file: bool) -> bool {
-        asked || self.is_aether(peer) || (file && self.is_internet(port))
+        asked
+            || self.is_aether(peer)
+            || (file
+                && (self.is_internet(port)
+                    || self
+                        .ports
+                        .get(port)
+                        .is_some_and(|p| p.path_kind == "rf_link")))
     }
 
     /// `obj` went to `peer` and every block was acknowledged: wait for its
@@ -300,8 +307,14 @@ impl Engine {
         if src == self.station.callsign {
             return false;
         }
-        if ecc {
-            // Only Aether DV sends error-corrected frames.
+        // Only Aether DV sends error-corrected frames, and only Aether DV
+        // reaches another station through an RPMI modem.
+        if ecc
+            || self
+                .ports
+                .get(port)
+                .is_some_and(|p| p.path_kind == "rf_link")
+        {
             self.note_aether(&src);
         }
         if f.session != session_id::CHAT {
