@@ -378,6 +378,9 @@ struct UpdateInfo {
     date: Option<String>,
 }
 
+/// Seconds the update check may take before it is reported as failed.
+const CHECK_TIMEOUT_SECS: u64 = 30;
+
 #[tauri::command]
 async fn update_check(
     app: tauri::AppHandle,
@@ -388,11 +391,15 @@ async fn update_check(
             "This build was made without the release key, so it cannot check for updates.".into(),
         );
     }
-    let update = app
-        .updater()
-        .map_err(|e| e.to_string())?
-        .check()
+    // The updater has no time limit of its own: a stalled request would
+    // leave the check pending for ever, with nothing on screen. Only the
+    // check is limited; the download that follows is larger and may be slow.
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let update = tokio::time::timeout(Duration::from_secs(CHECK_TIMEOUT_SECS), updater.check())
         .await
+        .map_err(|_| {
+            format!("Could not check for updates: no answer from the update server within {CHECK_TIMEOUT_SECS} s. Check the internet connection and try again.")
+        })?
         .map_err(|e| format!("Could not check for updates: {e}"))?;
     let info = update.as_ref().map(|u| UpdateInfo {
         version: u.version.clone(),
