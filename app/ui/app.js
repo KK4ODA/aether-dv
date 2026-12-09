@@ -34,6 +34,7 @@ const SPLITS = {
   msgList: { v: '--msg-list-w', end: false, min: 180, max: 640, dflt: 300, label: 'Width of the message list' },
   msgSide: { v: '--msg-side-w', end: true, min: 200, max: 640, dflt: 340, label: 'Width of the delivery panel' },
   guidesList: { v: '--guides-list-w', end: false, min: 180, max: 560, dflt: 280, label: 'Width of the radio list' },
+  manualList: { v: '--manual-list-w', end: false, min: 160, max: 480, dflt: 230, label: 'Width of the manual contents' },
 };
 const splitKey = (name) => `aether.split.${name}`;
 
@@ -507,13 +508,13 @@ function fmtPos(lat, lon) {
 function renderAll() {
   renderRail();
   renderRailPos();
-  if (!S.connected && !['radios', 'sounds', 'ratflectors'].includes(S.view)) {
+  if (!S.connected && !['radios', 'sounds', 'ratflectors', 'manual'].includes(S.view)) {
     renderConnect();
     return;
   }
   if (!S.connected) {
-    // Setup help and sound settings don't need the engine.
-    ({ radios: renderRadios, sounds: renderSounds, ratflectors: renderRatflectors })[S.view]($('#main'));
+    // Setup help, sound settings and the manual don't need the engine.
+    ({ radios: renderRadios, sounds: renderSounds, ratflectors: renderRatflectors, manual: renderManual })[S.view]($('#main'));
     return;
   }
   $('#mycall').textContent = S.me;
@@ -521,7 +522,7 @@ function renderAll() {
   renderRail();
   renderDrawer();
   const main = $('#main');
-  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, stations: renderStations, position: renderPosition, map: renderMap, ratflectors: renderRatflectors, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics };
+  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, stations: renderStations, position: renderPosition, map: renderMap, ratflectors: renderRatflectors, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics, manual: renderManual };
   (views[S.view] || renderChat)(main);
   if (S.portOpen) renderPort();
 }
@@ -3906,6 +3907,159 @@ function renderRadios(main) {
     h('section', { class: 'doc', 'aria-live': 'polite' }, detail)));
 }
 
+// ---------------------------------------------------------------- manual
+// The user manual, manual.md, ships with the app and is shown here. It is
+// written in a small Markdown subset: # to ### headings, paragraphs, - and 1.
+// lists (one level of nesting), pipe tables, fenced code, `code`, **bold** and
+// [links](url). Everything is built as DOM nodes; no HTML from the file is
+// interpreted. The page is built once and kept, so its scroll position stays
+// while the rest of the app re-renders.
+const Manual = { text: null, error: null, loading: false, el: null };
+
+function loadManual() {
+  if (Manual.text != null || Manual.error || Manual.loading) return;
+  Manual.loading = true;
+  fetch('manual.md')
+    .then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.text();
+    })
+    .then((t) => { Manual.text = t; })
+    .catch((e) => { Manual.error = `The manual could not be loaded (${e.message}). It is also at https://github.com/KK4ODA/aether-dv/blob/main/app/ui/manual.md`; })
+    .finally(() => {
+      Manual.loading = false;
+      render();
+    });
+}
+
+function mdSlug(s) {
+  return s.toLowerCase().replace(/[`*]/g, '').replace(/[^a-z0-9 -]/g, '').trim().replace(/\s+/g, '-');
+}
+
+function mdInline(text) {
+  const out = [];
+  const re = /`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m[1] != null) out.push(h('code', {}, m[1]));
+    else if (m[2] != null) out.push(h('strong', {}, ...mdInline(m[2])));
+    else out.push(h('a', { href: m[4] }, ...mdInline(m[3])));
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+const MD_LIST = /^(\s*)([-*]|\d+\.) (.*)$/;
+
+function mdRender(src) {
+  const lines = src.replace(/\r/g, '').split('\n');
+  const out = [];
+  const toc = [];
+  const para = [];
+  let i = 0;
+  const flush = () => {
+    if (para.length) out.push(h('p', {}, ...mdInline(para.join(' '))));
+    para.length = 0;
+  };
+  const list = (indent) => {
+    const ordered = /\d/.test(MD_LIST.exec(lines[i])[2]);
+    const el = h(ordered ? 'ol' : 'ul', {});
+    let li = null;
+    let text = [];
+    const close = () => { if (li) li.prepend(...mdInline(text.join(' '))); };
+    while (i < lines.length) {
+      const line = lines[i];
+      const m = MD_LIST.exec(line);
+      const ind = line.match(/^\s*/)[0].length;
+      if (m && ind === indent) {
+        close();
+        li = h('li', {});
+        el.append(li);
+        text = [m[3]];
+        i++;
+      } else if (m && ind > indent && li) {
+        li.append(list(ind));
+      } else if (!m && line.trim() && ind > indent && li) {
+        text.push(line.trim());
+        i++;
+      } else break;
+    }
+    close();
+    return el;
+  };
+  while (i < lines.length) {
+    const l = lines[i];
+    let m;
+    if (/^```/.test(l)) {
+      flush();
+      const buf = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      i++;
+      out.push(h('pre', {}, h('code', {}, buf.join('\n'))));
+    } else if ((m = /^(#{1,3}) (.*)$/.exec(l))) {
+      flush();
+      const id = mdSlug(m[2]);
+      out.push(h(`h${m[1].length}`, { id: `manual-${id}` }, ...mdInline(m[2])));
+      if (m[1].length === 2) toc.push({ id, text: m[2].replace(/[`*]/g, '') });
+      i++;
+    } else if (/^\s*\|/.test(l)) {
+      flush();
+      const rows = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(lines[i++]);
+      const cells = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+      const body = rows.slice(rows[1] && /^[\s|:-]+$/.test(rows[1]) ? 2 : 1);
+      out.push(h('table', { class: 'grid' },
+        h('thead', {}, h('tr', {}, ...cells(rows[0]).map((c) => h('th', { scope: 'col' }, ...mdInline(c))))),
+        h('tbody', {}, ...body.map((r) => h('tr', {}, ...cells(r).map((c) => h('td', {}, ...mdInline(c))))))));
+    } else if (MD_LIST.test(l)) {
+      flush();
+      out.push(list(l.match(/^\s*/)[0].length));
+    } else if (!l.trim()) {
+      flush();
+      i++;
+    } else {
+      para.push(l.replace(/^>\s?/, '').trim());
+      i++;
+    }
+  }
+  flush();
+  return { nodes: out, toc };
+}
+
+function manualGo(id) {
+  const t = document.getElementById(`manual-${id}`);
+  if (t) t.scrollIntoView({ block: 'start' });
+}
+
+function renderManual(main) {
+  loadManual();
+  if (Manual.el && main.firstChild === Manual.el) return;
+  if (Manual.text == null) {
+    main.replaceChildren(h('section', { class: 'doc' }, h('p', { class: Manual.error ? 'error-text' : 'muted' }, Manual.error || 'Loading the manual…')));
+    return;
+  }
+  const { nodes, toc } = mdRender(Manual.text);
+  const doc = h('section', { class: 'doc manual', 'aria-label': 'Manual' }, ...nodes);
+  doc.addEventListener('click', (e) => {
+    const a = e.target.closest('a');
+    if (!a) return;
+    const href = a.getAttribute('href') || '';
+    e.preventDefault();
+    if (href.startsWith('#')) manualGo(href.slice(1));
+    else if (/^https?:\/\//.test(href)) openLink(href);
+  });
+  const nav = h('nav', { class: 'gnav', 'aria-label': 'Manual contents' },
+    h('div', { class: 'pane-head' }, h('h1', {}, 'Manual')),
+    h('ul', { class: 'mtoc' }, ...toc.map((t) => h('li', {},
+      h('a', { href: `#manual-${t.id}`, onclick: (e) => { e.preventDefault(); manualGo(t.id); } }, t.text)))));
+  Manual.el = h('div', { class: 'guides manual-view' }, splitter('manualList'), nav, doc);
+  main.replaceChildren(Manual.el);
+}
+
 // ---------------------------------------------------------------- sounds
 // Short tones made with Web Audio (no audio files). Each event has its own
 // pattern and its own switch; settings stay on this computer. Sounds only
@@ -3992,7 +4146,7 @@ function renderSounds(main) {
 // ---------------------------------------------------------------- routing
 function route() {
   const v = (location.hash || '#chat').slice(1);
-  S.view = ['chat', 'messages', 'transfers', 'stations', 'position', 'map', 'ratflectors', 'radios', 'sounds', 'diagnostics'].includes(v) ? v : 'chat';
+  S.view = ['chat', 'messages', 'transfers', 'stations', 'position', 'map', 'ratflectors', 'radios', 'sounds', 'diagnostics', 'manual'].includes(v) ? v : 'chat';
   if (S.view === 'position') PosForm = null; // fresh from the engine's settings
   if (S.view === 'ratflectors') RflView = null;
   if (S.view !== 'chat') $('#main').replaceChildren();
@@ -4004,6 +4158,11 @@ setInterval(() => { if (S.connected && S.view === 'chat') render(); }, 10000); /
 // Chat shortcuts: Ctrl+L clears the tab, Ctrl+1..9 switch tabs.
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeMenu();
+  if (e.key === 'F1') {
+    e.preventDefault();
+    location.hash = '#manual';
+    return;
+  }
   if (S.view !== 'chat' || !S.connected || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
   if (e.key === 'l' || e.key === 'L') {
     e.preventDefault();
