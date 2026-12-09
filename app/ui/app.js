@@ -191,6 +191,7 @@ const S = {
   folder: 'inbox',
   msgSel: null,
   composing: false,
+  relayOpen: false,
   unreadChat: 0,
   unreadMsg: 0,
   lastError: '',
@@ -508,13 +509,13 @@ function fmtPos(lat, lon) {
 function renderAll() {
   renderRail();
   renderRailPos();
-  if (!S.connected && !['radios', 'sounds', 'ratflectors', 'manual'].includes(S.view)) {
+  if (!S.connected && !['radios', 'sounds', 'ratflectors', 'manual', 'log'].includes(S.view)) {
     renderConnect();
     return;
   }
   if (!S.connected) {
-    // Setup help, sound settings and the manual don't need the engine.
-    ({ radios: renderRadios, sounds: renderSounds, ratflectors: renderRatflectors, manual: renderManual })[S.view]($('#main'));
+    // Setup help, sound settings and the manual don't need the engine; Log says it does.
+    ({ radios: renderRadios, sounds: renderSounds, ratflectors: renderRatflectors, manual: renderManual, log: renderLog })[S.view]($('#main'));
     return;
   }
   $('#mycall').textContent = S.me;
@@ -522,7 +523,7 @@ function renderAll() {
   renderRail();
   renderDrawer();
   const main = $('#main');
-  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, stations: renderStations, position: renderPosition, map: renderMap, ratflectors: renderRatflectors, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics, manual: renderManual };
+  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, log: renderLog, stations: renderStations, position: renderPosition, map: renderMap, ratflectors: renderRatflectors, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics, manual: renderManual };
   (views[S.view] || renderChat)(main);
   if (S.portOpen) renderPort();
 }
@@ -1391,7 +1392,10 @@ const MSG_STATE = {
   handed_off: ['pending', 'Handed off'], delivered: ['ok', 'Delivered'], unconfirmed: ['unknown', 'Unconfirmed'],
   failed: ['fail', 'Failed'], expired: ['fail', 'Expired'], received: ['ok', 'Received'],
 };
-const EVIDENCE = { arq_ack: 'acknowledged by the station', operator: 'by you', tcp_accepted: 'accepted by the server', receipt: 'receipt', alp_complete: 'complete' };
+const EVIDENCE = { arq_ack: 'acknowledged by the station', operator: 'by you', tcp_accepted: 'accepted by the server', receipt: 'receipt from the station', alp_complete: 'complete' };
+// Who an event's hop is: where it came from, who stored it, or where it went.
+const hopWords = (e) => (e.state === 'received' ? `from ${e.hop}` : e.state === 'delivered' ? `stored by ${e.hop}` : `to ${e.hop}`);
+const firstUpper = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : '');
 const stBadge = (state) => {
   const [c, w] = MSG_STATE[state] || ['unknown', state];
   return h('span', { class: `st ${c}` }, w);
@@ -1405,11 +1409,13 @@ async function renderMessages(main) {
     h('div', { class: 'folders' }, ...['inbox', 'outbox', 'sent', 'drafts'].map((f) =>
       h('a', { href: '#messages', 'aria-current': S.folder === f ? 'true' : null, onclick: async (e) => { e.preventDefault(); S.folder = f; S.msgSel = null; S.composing = false; await loadMessages(); render(); } },
         f[0].toUpperCase() + f.slice(1))),
-    h('button', { class: 'btn', style: 'margin-left:auto', onclick: () => { S.composing = true; S.msgSel = null; render(); } }, 'New ICS-213')),
+    h('button', { class: 'btn', style: 'margin-left:auto', 'aria-pressed': S.relayOpen ? 'true' : 'false', onclick: () => { S.relayOpen = !S.relayOpen; S.composing = false; S.msgSel = null; render(); } }, 'Relay'),
+    h('button', { class: 'btn', onclick: () => { S.composing = true; S.relayOpen = false; S.msgSel = null; render(); } }, 'New ICS-213')),
     h('ul', { class: 'items', role: 'listbox', 'aria-label': `${S.folder} messages` }, ...(S.messages.length ? S.messages.map((m) =>
-      h('li', { role: 'option', tabindex: 0, 'aria-selected': S.msgSel === m.id ? 'true' : 'false', onclick: () => { S.msgSel = m.id; S.composing = false; render(); },
-        onkeydown: (e) => { if (e.key === 'Enter') { S.msgSel = m.id; S.composing = false; render(); } } },
-        h('div', { class: 'r1' }, h('span', { class: 'call' }, S.folder === 'inbox' ? m.src : m.dst || '(no destination)'), h('span', { class: 'faint' }, hms(m.updatedAt))),
+      h('li', { role: 'option', tabindex: 0, 'aria-selected': S.msgSel === m.id ? 'true' : 'false', onclick: () => { S.msgSel = m.id; S.composing = false; S.relayOpen = false; render(); },
+        onkeydown: (e) => { if (e.key === 'Enter') { S.msgSel = m.id; S.composing = false; S.relayOpen = false; render(); } } },
+        h('div', { class: 'r1' }, h('span', { class: 'call' }, S.folder === 'inbox' ? m.src : m.dst ? dstWords(m.dst) : '(no destination)'), h('span', { class: 'faint' }, hms(m.updatedAt))),
+        S.folder !== 'inbox' && m.src && m.src !== S.me ? h('div', { class: 'r2 faint' }, `Relaying for ${m.src}`) : null,
         h('div', { class: 'r2' }, m.subject || '(no subject)'),
         h('div', { class: 'r3' }, stBadge(m.state)))) : [h('li', { class: 'faint' }, 'No messages here')])));
   const doc = h('section', { class: 'doc', 'aria-label': 'Message' });
@@ -1417,6 +1423,11 @@ async function renderMessages(main) {
   main.replaceChildren(h('div', { class: `msgview${S.composing ? ' composing' : ''}` }, list, h('div', { class: 'msgbody' }, doc, delivery), splitter('msgList'), splitter('msgSide')));
   if (S.composing) {
     doc.replaceChildren(composeForm());
+    return;
+  }
+  if (S.relayOpen) {
+    doc.replaceChildren(h('p', { class: 'faint' }, 'Loading relay settings…'));
+    relayForm().then((f) => doc.replaceChildren(f), (e) => doc.replaceChildren(h('p', { class: 'error-text' }, e.message)));
     return;
   }
   if (!S.msgSel) {
@@ -1429,8 +1440,12 @@ async function renderMessages(main) {
     const box = (label, value, span, extra) => h('div', { class: `box ${span}${extra ? ' ' + extra : ''}` }, h('span', { class: 'k' }, label), h('span', { class: 'v' }, value || ''));
     doc.replaceChildren(
       h('div', { class: 'doc-head' }, h('h1', {}, m.subject || '(no subject)'),
-        h('div', { class: 'doc-actions' }, ['draft', 'failed'].includes(m.state) ? h('button', { class: 'btn primary', onclick: () => sendMessage(m.id) }, m.state === 'failed' ? 'Retry' : 'Send') : null)),
+        h('div', { class: 'doc-actions' },
+          ['draft', 'failed'].includes(m.state) ? h('button', { class: 'btn primary', onclick: () => sendMessage(m.id) }, m.state === 'failed' ? 'Retry' : 'Send') : null,
+          ['queued', 'sending'].includes(m.state) ? h('button', { class: 'btn', onclick: () => cancelMessage(m.id) }, 'Cancel') : null)),
       h('p', { class: 'mid' }, `Message id ${m.mid}`),
+      m.dst && m.dst.includes(';') ? h('p', { class: 'mid' }, `Route: ${m.src || S.me}, ${m.dst.split(';').join(', ')}`) : null,
+      m.src && m.src !== S.me && m.folder !== 'inbox' ? h('p', { class: 'mid' }, `Relaying for ${m.src}. Its receipt goes back to the station this message came from.`) : null,
       h('div', { class: 'ics' },
         h('div', { class: 'ics-title' }, h('b', {}, 'ICS-213 General Message'), h('span', { class: 'faint' }, m.formId || '')),
         h('div', { class: 'ics-grid' },
@@ -1444,14 +1459,69 @@ async function renderMessages(main) {
     delivery.replaceChildren(
       h('h2', {}, 'Delivery'),
       h('div', { class: 'verdict' }, h('span', { class: `st ${c}` }, w),
-        h('p', {}, m.state === 'handed_off' ? 'Every block was acknowledged by the station. D-RATS sends no delivery receipt, so this is the strongest evidence available.' : m.stateReason || '')),
+        h('p', {}, m.state !== 'handed_off' ? firstUpper(m.stateReason || '')
+          : m.dst && m.dst.includes(';') ? `Every block was acknowledged by the relay ${m.dst.split(';')[0]}. When ${dstWords(m.dst).split(' ')[0]} stores the message, its receipt comes back through the relays and the state becomes Delivered. A D-RATS station on the route sends no receipt.`
+          : 'Every block was acknowledged by the station. An Aether DV station then says it stored the message, and the state becomes Delivered. D-RATS sends no receipt, so for a D-RATS station this is the strongest evidence available.')),
       h('ol', { class: 'ladder' }, ...events.map((e) => h('li', { class: e.state === 'failed' ? 'fail' : 'done' },
         h('span', { class: 'what' }, (MSG_STATE[e.state] || [0, e.state])[1]),
         h('span', { class: 'when' }, hms(e.at)),
-        h('span', { class: 'how' }, [e.portId, e.hop ? `${e.state === 'received' ? 'from' : 'to'} ${e.hop}` : null, EVIDENCE[e.evidence]].filter(Boolean).join(' · '))))));
+        h('span', { class: 'how' }, [e.portId, e.hop ? hopWords(e) : null, EVIDENCE[e.evidence]].filter(Boolean).join(' · '))))));
   } catch (e) {
     doc.replaceChildren(h('p', { class: 'error-text' }, e.message));
   }
+}
+
+async function cancelMessage(id) {
+  if (!confirm('Cancel this message? It is not sent, and it moves to Failed.')) return;
+  try {
+    await Engine.call('messages.cancel', { id });
+    await loadMessages();
+  } catch (e) {
+    alert(e.message);
+  }
+  render();
+}
+
+// "W4DOC;W4DRS" -> "W4DRS via W4DOC"
+function dstWords(dst) {
+  const r = String(dst).split(';').map((x) => x.trim()).filter(Boolean);
+  return r.length > 1 ? `${r[r.length - 1]} via ${r.slice(0, -1).join(', ')}` : r[0] || '';
+}
+
+async function relayForm() {
+  const R = await Engine.call('messages.relaySettings');
+  const err = h('p', { class: 'error-text', role: 'alert' });
+  const ok = h('p', { class: 'muted', role: 'status' });
+  const num = (name, label, value, min, max, hint) => h('label', { class: 'c2' }, label,
+    h('input', { class: 'field', type: 'number', name, value, min, max, required: true }), h('span', { class: 'faint' }, hint));
+  const form = h('form', {
+    class: 'compose-form', 'aria-label': 'Relay settings',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      err.textContent = ok.textContent = '';
+      try {
+        await Engine.call('messages.setRelay', {
+          enabled: fd.get('enabled') === 'on',
+          maxRfBytes: Number(fd.get('maxRfBytes')),
+          perHourRf: Number(fd.get('perHourRf')),
+          holdHours: Number(fd.get('holdHours')),
+        });
+        ok.textContent = 'Saved.';
+      } catch (ex) {
+        err.textContent = ex.message;
+      }
+    },
+  },
+    h('label', { class: 'c6 check' }, h('input', { type: 'checkbox', name: 'enabled', checked: R.enabled }), ' Relay messages for other stations'),
+    h('p', { class: 'c6 muted' }, `When this is on, an ICS-213 routed through this station (for example ${S.me};W4DRS, sent to ${S.me}) waits in the Outbox until its next station is heard, then goes on. With it off, such a message stays in the Inbox.`),
+    num('maxRfBytes', 'Largest message on a radio port (bytes)', R.maxRfBytes, 512, 262144, 'Larger messages are relayed only over a ratflector.'),
+    num('perHourRf', 'Messages per hour on radio ports', R.perHourRf, 1, 120, `${R.sentRfLastHour} sent in the last hour.`),
+    num('holdHours', 'Hold for (hours)', R.holdHours, 1, 168, 'After this, a message still waiting is marked Expired.'),
+    h('p', { class: 'c6 muted' }, `${R.held} ${R.held === 1 ? 'message is' : 'messages are'} waiting for the next station to be heard.`),
+    h('div', { class: 'c6' }, err, ok, h('button', { class: 'btn primary', type: 'submit' }, 'Save'), ' ',
+      h('button', { class: 'btn quiet', type: 'button', onclick: () => { S.relayOpen = false; render(); } }, 'Close')));
+  return h('div', {}, h('div', { class: 'doc-head' }, h('h1', {}, 'Relay')), form);
 }
 
 async function sendMessage(id) {
@@ -1478,8 +1548,9 @@ function composeForm() {
       const fd = new FormData(form);
       const fields = {};
       for (const k of ['incident', 'recip', 'to_pos', 'sender', 'from_pos', 'subject', 'message']) fields[k] = fd.get(k) || '';
+      const relays = String(fd.get('relay') || '').split(/[\s,;]+/).filter(Boolean);
       try {
-        const m = await Engine.call('messages.createDraft', { formId: 'ICS213_US_OS', fields, dst: fd.get('dst') });
+        const m = await Engine.call('messages.createDraft', { formId: 'ICS213_US_OS', fields, dst: [...relays, fd.get('dst')].join(';') });
         await Engine.call('messages.send', { id: m.id, portId: fd.get('port') || undefined });
         S.composing = false;
         S.folder = 'outbox';
@@ -1493,6 +1564,7 @@ function composeForm() {
   },
     h('label', { class: 'c2' }, 'Send to station (callsign)', h('input', { class: 'field', name: 'dst', required: true, autocomplete: 'off' })),
     h('label', { class: 'c2' }, 'Send via', via),
+    h('label', { class: 'c2' }, 'Relay through (optional)', h('input', { class: 'field', name: 'relay', autocomplete: 'off', placeholder: 'Up to two call signs' })),
     field('incident', 'Incident', 'c2'),
     field('recip', 'To', 'c3'), field('to_pos', 'Position', 'c3'),
     field('sender', 'From', 'c3'), field('from_pos', 'Position', 'c3'),
@@ -1524,7 +1596,7 @@ function renderTransfers(main) {
           h('td', {}, t.direction === 'send' ? 'Send' : 'Receive'),
           h('td', { class: 'call' }, t.peer),
           h('td', {}, p ? p.name : t.portId || ''),
-          h('td', {}, t.state === 'done' ? h('span', { class: 'st ok', title: t.stateReason || '' }, t.direction === 'send' ? 'Handed off' : 'Received')
+          h('td', {}, t.state === 'done' ? (t.direction === 'send' ? xferDoneWord(t) : h('span', { class: 'st ok', title: t.stateReason || '' }, 'Received'))
             : t.state === 'failed' ? h('span', { class: 'st fail', title: t.stateReason || '' }, t.stateReason || 'Failed')
             : h('span', { class: 'st pending', title: p && p.channel && p.channel.holdsTimers ? 'Timers are paused while the channel is held' : '' },
               p && (routeHeld(p) || (p.channel && p.channel.holdsTimers)) ? `${xferWord(t)}, ${(routeHeld(p) ? GATE_WORDS[p.route.gate] : channelWords(p)).toLowerCase()}` : xferWord(t))),
@@ -1533,6 +1605,15 @@ function renderTransfers(main) {
           h('td', {}, active ? h('button', { class: 'btn quiet', onclick: () => cancelTransfer(t) }, 'Cancel')
             : t.direction === 'receive' && t.state === 'done' && t.savedPath ? showFileButton(t.savedPath) : null));
       }))) : h('p', { class: 'empty' }, 'No transfers yet.'))));
+}
+
+// A finished send: Delivered once the station that stored it says so
+// (ADR-0012), else Handed off (every block acknowledged).
+function xferDoneWord(t) {
+  if (t.receiptAt) {
+    return h('span', { class: 'st ok', title: `Stored by ${t.receiptBy || t.peer} at ${new Date(t.receiptAt).toLocaleString()}` }, 'Delivered');
+  }
+  return h('span', { class: 'st ok', title: 'Every block was acknowledged. No receipt from the station yet; D-RATS stations send none.' }, 'Handed off');
 }
 
 // ---------------------------------------------------------------- route panel
@@ -3580,9 +3661,242 @@ function findRadio(id) {
   return [null, null];
 }
 
+// ---------------------------------------------------------------- log
+// The station's traffic for a period, from the engine's record
+// (log.entries), and the ICS-309 Communications Log saved from it
+// (log.export). The form fields are kept on this computer.
+let LogView = null;
+const LOG_FORM_KEY = 'aether.log.form';
+const LOG_RANGES = [
+  ['today', 'Today since midnight'],
+  ['12h', 'Last 12 hours'],
+  ['24h', 'Last 24 hours'],
+  ['custom', 'From and to'],
+];
+// States shown next to a row; the usual outcome (transmitted, received) shows nothing.
+const LOG_STATES = {
+  delivered: ['ok', 'Delivered'], handed_off: ['ok', 'Handed off'], queued: ['pending', 'Not sent yet'],
+  sending: ['pending', 'Sending'], offering: ['pending', 'Offering'], opening: ['pending', 'Opening'],
+  unconfirmed: ['unknown', 'Unconfirmed'], failed: ['fail', 'Failed'], expired: ['fail', 'Expired'], cancelled: ['fail', 'Cancelled'],
+};
+
+function localInput(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// The chosen period in Unix ms, or an error in words.
+function logPeriod(V) {
+  const now = Date.now();
+  if (V.range === 'today') {
+    const d = new Date(now);
+    d.setHours(0, 0, 0, 0);
+    return { from: d.getTime(), to: now + 1000 };
+  }
+  if (V.range === '12h') return { from: now - 12 * 3600e3, to: now + 1000 };
+  if (V.range === '24h') return { from: now - 24 * 3600e3, to: now + 1000 };
+  const from = new Date(V.from).getTime();
+  const to = new Date(V.to).getTime();
+  if (Number.isNaN(from) || Number.isNaN(to)) return { err: 'Enter a start and an end.' };
+  if (to <= from) return { err: 'The end must be after the start.' };
+  return { from, to };
+}
+
+function renderLog(main) {
+  if (LogView && main.contains(LogView.el)) {
+    if (LogView.connected !== S.connected) {
+      drawLogFilters();
+      drawLogForm();
+      logLoad();
+    } else if (S.connected && LogView.range !== 'custom' && Date.now() - LogView.loadedAt > 5000) {
+      // New traffic shows up in a rolling period without a click.
+      clearTimeout(LogView.timer);
+      LogView.timer = setTimeout(logLoad, 1000);
+    }
+    return;
+  }
+  const kept = loadPref(LOG_FORM_KEY, {});
+  const now = Date.now();
+  LogView = {
+    range: 'today', from: localInput(now - 12 * 3600e3), to: localInput(now + 60e3), port: '', positions: false,
+    rows: [], truncated: false, err: '', loadedAt: 0, timer: null, connected: null,
+    form: { incident: kept.incident || '', operator: kept.operator || '', preparedBy: kept.preparedBy || '' },
+    saving: false, saveErr: '', saved: null,
+  };
+  LogView.filters = h('div', { class: 'log-filters' });
+  LogView.table = h('div', { class: 'log-table' });
+  LogView.formEl = h('div', { class: 'posform log-form' });
+  LogView.el = h('div', { class: 'doc logview' },
+    h('div', { class: 'doc-head' }, h('h1', {}, 'Log')),
+    h('p', { class: 'lede' }, 'Your station\'s traffic in a period: chat, status, messages, and files, sent and received, from the engine\'s record. Save it as an ICS-309 Communications Log to print or hand over.'),
+    LogView.filters, LogView.table, LogView.formEl);
+  drawLogFilters();
+  drawLogForm();
+  logLoad();
+  main.replaceChildren(LogView.el);
+  main.scrollTop = 0;
+}
+
+function drawLogFilters() {
+  const V = LogView;
+  V.connected = S.connected;
+  if (!S.connected) {
+    V.filters.replaceChildren(h('p', { class: 'muted' }, 'Connect to the engine to see the log.'));
+    return;
+  }
+  const change = (k) => (e) => {
+    V[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    if (k === 'range') drawLogFilters();
+    logLoad();
+  };
+  const ports = S.ports.map((p) => h('option', { value: p.id, selected: V.port === p.id ? true : null }, p.name || p.id));
+  fill(V.filters,
+    h('label', { class: 'lf' }, h('span', {}, 'Period'),
+      h('select', { class: 'field', id: 'log-range', onchange: change('range') },
+        ...LOG_RANGES.map(([v, w]) => h('option', { value: v, selected: V.range === v ? true : null }, w)))),
+    V.range === 'custom' ? [
+      h('label', { class: 'lf' }, h('span', {}, 'From'), h('input', { class: 'field', type: 'datetime-local', id: 'log-from', value: V.from, onchange: change('from') })),
+      h('label', { class: 'lf' }, h('span', {}, 'To'), h('input', { class: 'field', type: 'datetime-local', id: 'log-to', value: V.to, onchange: change('to') })),
+    ] : null,
+    h('label', { class: 'lf' }, h('span', {}, 'Port'),
+      h('select', { class: 'field', id: 'log-port', onchange: change('port') },
+        h('option', { value: '', selected: V.port ? null : true }, 'All ports'), ...ports)),
+    h('label', { class: 'lf check' }, h('input', { type: 'checkbox', id: 'log-pos', checked: V.positions ? true : null, onchange: change('positions') }), ' Include position reports'),
+    h('button', { class: 'btn quiet', type: 'button', onclick: logLoad }, 'Refresh'));
+}
+
+async function logLoad() {
+  const V = LogView;
+  if (!V || !S.connected) {
+    if (V) drawLogTable();
+    return;
+  }
+  clearTimeout(V.timer);
+  const p = logPeriod(V);
+  V.loadedAt = Date.now();
+  if (p.err) {
+    V.err = p.err;
+    V.rows = [];
+    drawLogTable();
+    return;
+  }
+  try {
+    const r = await Engine.call('log.entries', { from: p.from, to: p.to, port: V.port || null, positions: V.positions });
+    if (LogView !== V) return;
+    V.rows = r.rows;
+    V.truncated = r.truncated;
+    V.limit = r.limit;
+    V.span = p;
+    V.err = '';
+  } catch (e) {
+    V.err = e.message.charAt(0).toUpperCase() + e.message.slice(1);
+    V.rows = [];
+  }
+  drawLogTable();
+}
+
+function logTime(at, multiDay) {
+  const d = new Date(at);
+  return multiDay ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hms(at)}` : hms(at);
+}
+
+function drawLogTable() {
+  const V = LogView;
+  if (!S.connected) {
+    V.table.replaceChildren();
+    return;
+  }
+  if (V.err) {
+    V.table.replaceChildren(h('p', { class: 'error-text', role: 'alert' }, V.err));
+    return;
+  }
+  const n = V.rows.length;
+  if (!n) {
+    V.table.replaceChildren(h('p', { class: 'empty' }, 'No traffic in this period.'));
+    return;
+  }
+  const span = V.span || logPeriod(V);
+  const multiDay = new Date(span.from).toDateString() !== new Date(span.to - 1001).toDateString();
+  const count = h('p', { class: 'muted log-count', role: 'status' },
+    V.truncated ? `Showing the first ${V.limit} entries. Choose a shorter period to see the rest.`
+      : `${n} ${n === 1 ? 'entry' : 'entries'}.`);
+  const portName = (id) => { const p = S.ports.find((x) => x.id === id); return p ? p.name : id || ''; };
+  V.table.replaceChildren(count, h('div', { class: 'tablewrap' }, h('table', { class: 'grid' },
+    h('thead', {}, h('tr', {}, ...['Time', 'From', 'To', 'Msg #', 'Message', 'Port'].map((c) => h('th', { scope: 'col' }, c)))),
+    h('tbody', {}, ...V.rows.map((r) => {
+      const st = LOG_STATES[r.state];
+      return h('tr', {},
+        h('td', { class: 't' }, logTime(r.at, multiDay)),
+        h('td', { class: `call${r.from === S.me ? ' own' : ''}` }, r.from),
+        h('td', { class: `call${r.to === S.me ? ' own' : ''}` }, r.to),
+        h('td', { class: 'mid' }, r.msgNo || ''),
+        h('td', { class: 'msg' }, r.text, st ? [' ', h('span', { class: `st ${st[0]}` }, st[1])] : null),
+        h('td', {}, portName(r.port)));
+    })))));
+}
+
+function drawLogForm() {
+  const V = LogView;
+  if (!S.connected) {
+    V.formEl.replaceChildren();
+    return;
+  }
+  const F = V.form;
+  const field = (id, label, k, hint, attrs = {}) => h('div', { class: 'prow' },
+    h('label', { for: id }, label),
+    h('div', { class: 'pctl' }, h('input', {
+      class: 'field', id, value: F[k], autocomplete: 'off', maxlength: 120,
+      oninput: (e) => {
+        F[k] = e.target.value;
+        try { localStorage.setItem(LOG_FORM_KEY, JSON.stringify(F)); } catch { /* not kept */ }
+      }, ...attrs,
+    }), hint ? h('p', { class: 'muted hint' }, hint) : null));
+  const tauri = window.__TAURI__ && window.__TAURI__.core;
+  const file = (label, path) => h('li', {}, h('span', { class: 'muted' }, `${label}: `), h('span', { class: 'path' }, path), tauri ? [' ', showFileButton(path)] : null);
+  V.formEl.replaceChildren(h('fieldset', {}, h('legend', {}, 'ICS-309'),
+    field('log-incident', 'Incident name', 'incident', null, { placeholder: 'Required' }),
+    field('log-operator', 'Radio operator name', 'operator', `Your call sign, ${S.me}, goes next to it and in Station ID.`),
+    field('log-prepared', 'Prepared by', 'preparedBy', 'Name and call sign.'),
+    h('div', { class: 'pos-actions' },
+      h('button', { class: 'btn primary', type: 'button', disabled: V.saving ? true : null, onclick: logSave }, 'Save ICS-309'),
+      h('p', { class: 'muted hint' }, 'Saves the entries above as a page to print and as a CSV file for a spreadsheet, in the Logs folder.')),
+    V.saveErr ? h('p', { class: 'error-text', role: 'alert' }, V.saveErr) : null,
+    V.saved ? h('div', { class: 'log-saved', role: 'status' },
+      h('p', { class: 'ok-text' }, `Saved ${V.saved.rows} ${V.saved.rows === 1 ? 'entry' : 'entries'}${V.saved.truncated ? `, the first ${V.limit || 5000} of the period` : ''}.`),
+      h('ul', {}, file('Page to print', V.saved.html), file('Spreadsheet', V.saved.csv))) : null));
+}
+
+async function logSave() {
+  const V = LogView;
+  const F = V.form;
+  V.saveErr = '';
+  V.saved = null;
+  const p = logPeriod(V);
+  if (p.err) V.saveErr = p.err;
+  else if (!F.incident.trim()) V.saveErr = 'Enter the incident name.';
+  if (V.saveErr) {
+    drawLogForm();
+    return;
+  }
+  V.saving = true;
+  drawLogForm();
+  try {
+    V.saved = await Engine.call('log.export', {
+      from: p.from, to: p.to, port: V.port || null, positions: V.positions,
+      incident: F.incident, operatorName: F.operator, preparedBy: F.preparedBy,
+      utcOffsetMin: -new Date().getTimezoneOffset(),
+    });
+  } catch (e) {
+    V.saveErr = e.message.charAt(0).toUpperCase() + e.message.slice(1);
+  }
+  V.saving = false;
+  if (LogView === V) drawLogForm();
+}
+
 // ---------------------------------------------------------------- ratflectors
 // Ratflectors added here are kept by the engine (ratflectors.add/edit/
-// remove); those in the configuration file are listed, not edited.
+// remove/setEnabled); those in the configuration file are listed, not
+// edited. A disabled one has no port, so it comes from ratflectors.list.
 // docs/ratflectors.md has the same guide at more length.
 let RflView = null;
 
@@ -3600,11 +3914,14 @@ const PUBLIC_RFL = [
 
 function renderRatflectors(main) {
   if (RflView && main.contains(RflView.el)) {
+    if (RflView.connected !== S.connected) {
+      drawRflForms();
+      rflLoad();
+    }
     drawRflList();
-    if (RflView.connected !== S.connected) drawRflForms();
     return;
   }
-  RflView = { add: { name: '', host: '', port: '9000', password: '' }, edit: null, err: '', msg: '', busy: false };
+  RflView = { add: { name: '', host: '', port: '9000', password: '' }, edit: null, err: '', msg: '', busy: false, apps: [] };
   RflView.list = h('div', { class: 'rfl-list' });
   RflView.forms = h('div', { class: 'posform' });
   RflView.el = h('div', { class: 'doc rflview' },
@@ -3613,8 +3930,32 @@ function renderRatflectors(main) {
     RflView.list, RflView.forms, rflGuide());
   drawRflList();
   drawRflForms();
+  rflLoad();
   main.replaceChildren(RflView.el);
   main.scrollTop = 0;
+}
+
+// The ratflectors added in the app, including disabled ones.
+async function rflLoad() {
+  if (!S.connected || !RflView) return;
+  try {
+    RflView.apps = await Engine.call('ratflectors.list', {});
+  } catch (e) {
+    RflView.apps = [];
+  }
+  drawRflList();
+}
+
+// Rows for the list: every ratflector port, then the app's ratflectors
+// that have no port (disabled, or kept off by a name clash).
+function rflRows() {
+  const rows = S.ports.filter((p) => p.kind === 'ratflector');
+  for (const a of RflView.apps || []) {
+    if (a.running) continue;
+    rows.push({ id: a.id, name: a.name, address: a.address, login: a.login, source: 'app', off: true, enabled: a.enabled });
+  }
+  // By name, so a row keeps its place when it is disabled or enabled.
+  return rows.sort((x, y) => x.name.localeCompare(y.name));
 }
 
 function drawRflList() {
@@ -3623,7 +3964,7 @@ function drawRflList() {
     V.list.replaceChildren(h('p', { class: 'muted' }, 'Connect to the engine to see, add or change ratflectors. The guide below works without it.'));
     return;
   }
-  const rfls = S.ports.filter((p) => p.kind === 'ratflector');
+  const rfls = rflRows();
   if (!rfls.length) {
     V.list.replaceChildren(h('p', { class: 'muted' }, 'No ratflectors yet. Add one below.'));
     return;
@@ -3634,15 +3975,20 @@ function drawRflList() {
       const word = PORT_WORDS[p.state] || p.state;
       const down = ['lost', 'auth_failed', 'backoff'].includes(p.state);
       const mine = p.source === 'app';
-      return h('tr', {},
+      const state = !p.off ? (down ? h('span', { class: 'st fail' }, p.detail ? `${word}: ${p.detail}` : word) : word)
+        : p.enabled ? h('span', { class: 'st fail', title: 'A port in the configuration file has this name. Remove this one, or rename the port in the file.' }, 'Not started: name in use')
+          : h('span', { class: 'faint' }, 'Disabled');
+      const btn = (label, fn) => h('button', { class: 'btn quiet', type: 'button', 'aria-label': `${label} ${p.name}`, disabled: RflView.busy ? true : null, onclick: () => fn(p) }, label);
+      return h('tr', { class: p.off && !p.enabled ? 'rfl-off' : null },
         h('td', {}, p.name),
         h('td', { class: 'addr' }, p.address || ''),
         h('td', {}, p.login ? 'Password' : 'None'),
-        h('td', { title: p.detail || '' }, down ? h('span', { class: 'st fail' }, p.detail ? `${word}: ${p.detail}` : word) : word),
+        h('td', { title: p.detail || '' }, state),
         h('td', {}, mine ? 'This app' : 'Configuration file'),
         h('td', {}, mine ? h('span', { class: 'acts' },
-          h('button', { class: 'btn quiet', type: 'button', 'aria-label': `Edit ${p.name}`, onclick: () => rflStartEdit(p) }, 'Edit'),
-          h('button', { class: 'btn quiet', type: 'button', 'aria-label': `Remove ${p.name}`, onclick: () => rflRemove(p) }, 'Remove'),
+          p.off && !p.enabled ? btn('Enable', (x) => rflSetEnabled(x, true)) : btn('Disable', (x) => rflSetEnabled(x, false)),
+          btn('Edit', rflStartEdit),
+          btn('Remove', rflRemove),
         ) : h('span', { class: 'faint', title: 'Change it in the configuration file, then restart the engine.' }, 'Edit in the file')));
     })))));
 }
@@ -3667,7 +4013,8 @@ function drawRflForms() {
 
   const E = V.edit;
   if (E) {
-    const p = S.ports.find((x) => x.id === E.id);
+    const p = rflRows().find((x) => x.id === E.id);
+    const off = p && p.off;
     kids.push(h('fieldset', {}, h('legend', {}, `Change ${E.id}`),
       field('rfl-e-host', 'Host', input(E, 'rfl-e-host', 'host')),
       field('rfl-e-port', 'Port', input(E, 'rfl-e-port', 'port', { inputmode: 'numeric', style: 'max-width:110px' })),
@@ -3679,9 +4026,9 @@ function drawRflForms() {
         onchange: (e) => { E.clear = e.target.checked; drawRflForms(); },
       }), ' Remove the password') : null),
       h('div', { class: 'pos-actions' },
-        h('button', { class: 'btn primary', type: 'button', disabled: V.busy ? true : null, onclick: rflSaveEdit }, 'Save and reconnect'),
+        h('button', { class: 'btn primary', type: 'button', disabled: V.busy ? true : null, onclick: rflSaveEdit }, off ? 'Save' : 'Save and reconnect'),
         h('button', { class: 'btn quiet', type: 'button', onclick: () => { V.edit = null; V.err = ''; drawRflForms(); } }, 'Cancel'),
-        h('p', { class: 'muted hint' }, `Saving reconnects ${E.id}. Transfers in progress on it are cancelled.`))));
+        h('p', { class: 'muted hint' }, off ? `${E.id} stays off until you enable it.` : `Saving reconnects ${E.id}. Transfers in progress on it are cancelled.`))));
   }
 
   const A = V.add;
@@ -3734,6 +4081,7 @@ async function rflCall(method, params, done) {
   V.busy = false;
   drawRflForms();
   drawRflList();
+  rflLoad();
 }
 
 function rflAdd() {
@@ -3774,9 +4122,20 @@ function rflSaveEdit() {
   const params = { id: E.id, host: E.host.trim(), tcpPort: port };
   if (E.clear) params.password = null;
   else if (E.password) params.password = E.password;
+  const off = (rflRows().find((x) => x.id === E.id) || {}).off;
   rflCall('ratflectors.edit', params, (r) => {
-    V.msg = `Saved. ${r.id} is reconnecting with the new settings.`;
+    V.msg = off ? `Saved. ${r.id} stays off until you enable it.` : `Saved. ${r.id} is reconnecting with the new settings.`;
     V.edit = null;
+  });
+}
+
+function rflSetEnabled(p, enabled) {
+  if (!enabled) {
+    const busy = [...S.transfers.values()].filter((t) => t.portId === p.id && !['done', 'failed', 'cancelled'].includes(t.state)).length;
+    if (busy && !confirm(`Disable ${p.name}? ${busy === 1 ? 'A transfer is' : `${busy} transfers are`} in progress on it and will be cancelled.`)) return;
+  }
+  rflCall('ratflectors.setEnabled', { id: p.id, enabled }, (r) => {
+    RflView.msg = enabled ? `Enabled ${r.id}. It is connecting now.` : `Disabled ${r.id}. Its settings are kept; click Enable to connect again.`;
   });
 }
 
@@ -4146,9 +4505,10 @@ function renderSounds(main) {
 // ---------------------------------------------------------------- routing
 function route() {
   const v = (location.hash || '#chat').slice(1);
-  S.view = ['chat', 'messages', 'transfers', 'stations', 'position', 'map', 'ratflectors', 'radios', 'sounds', 'diagnostics', 'manual'].includes(v) ? v : 'chat';
+  S.view = ['chat', 'messages', 'transfers', 'log', 'stations', 'position', 'map', 'ratflectors', 'radios', 'sounds', 'diagnostics', 'manual'].includes(v) ? v : 'chat';
   if (S.view === 'position') PosForm = null; // fresh from the engine's settings
   if (S.view === 'ratflectors') RflView = null;
+  if (S.view === 'log') LogView = null;
   if (S.view !== 'chat') $('#main').replaceChildren();
   if (S.view === 'messages' && S.connected) loadMessages().then(render);
   render();

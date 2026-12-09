@@ -18,6 +18,10 @@ pub(super) struct AppRatflector {
     tcp_port: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     password: Option<String>,
+    /// Kept but not connected. Lists stored before 0.3.25 have no field,
+    /// so every ratflector in them is enabled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    disabled: bool,
 }
 
 /// `host:port`, with brackets around an IPv6 address.
@@ -117,6 +121,12 @@ impl Engine {
                         "the ratflector {} added in the app has the name of a port in the configuration file, so it was not started; remove it in Ratflectors or rename the port in the file",
                         r.name
                     ),
+                );
+            } else if r.disabled {
+                self.log(
+                    "info",
+                    Some(&r.name),
+                    &format!("ratflector {} is disabled, so it was not started", r.name),
                 );
             } else if let Err(e) = self.open_ratflector(&r) {
                 self.log("error", Some(&r.name), &e);
@@ -242,6 +252,7 @@ impl Engine {
             host,
             tcp_port: spec.tcp_port,
             password,
+            disabled: false,
         };
         self.app_rfls.push(r.clone());
         if let Err(e) = self.save_app_ratflectors() {
@@ -297,8 +308,8 @@ impl Engine {
             self.app_rfls[i] = before;
             return Err(e);
         }
-        // A clash with the configuration file kept it from starting; it
-        // still does.
+        // A clash with the configuration file kept it from starting, and
+        // a disabled one stays off; both still do.
         let running = self.ports.get(id).is_some_and(|p| p.from_app);
         if running {
             self.close_port(id, "the ratflector's settings changed")
@@ -348,6 +359,75 @@ impl Engine {
         Ok(json!({ "id": id }))
     }
 
+    /// Connect a ratflector added in the app, or disconnect it and keep its
+    /// settings. Disabling ends its transfers and fails chat lines waiting
+    /// on it, as removing does.
+    pub(super) async fn ratflector_set_enabled(
+        &mut self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<Value, ApiError> {
+        let Some(i) = self.app_rfls.iter().position(|r| r.name == id) else {
+            return Err(
+                if self.ports.get(id).is_some_and(|p| p.kind == "ratflector") {
+                    invalid(format!(
+                    "{id} is set in the configuration file; to stop it, remove it there and restart the engine"
+                ))
+                } else {
+                    ApiError::new(E_NOT_FOUND, format!("no ratflector {id} added in the app"))
+                },
+            );
+        };
+        if self.app_rfls[i].disabled != enabled {
+            return Ok(json!({ "id": id, "enabled": enabled }));
+        }
+        self.app_rfls[i].disabled = !enabled;
+        if let Err(e) = self.save_app_ratflectors() {
+            self.app_rfls[i].disabled = enabled;
+            return Err(e);
+        }
+        if enabled {
+            if self.ports.contains_key(id) {
+                self.log(
+                    "warn",
+                    Some(id),
+                    &format!("ratflector {id} is enabled, but a port in the configuration file has its name, so it was not started"),
+                );
+            } else {
+                let r = self.app_rfls[i].clone();
+                self.open_ratflector(&r)
+                    .map_err(|e| ApiError::new(E_INTERNAL, e))?;
+                self.log("info", Some(id), &format!("ratflector {id} enabled"));
+            }
+        } else {
+            if self.ports.get(id).is_some_and(|p| p.from_app) {
+                self.close_port(id, "the ratflector was disabled").await;
+            }
+            self.log("info", Some(id), &format!("ratflector {id} disabled"));
+        }
+        self.ports_changed();
+        Ok(json!({ "id": id, "enabled": enabled }))
+    }
+
+    /// The ratflectors added in the app, enabled or not, without passwords.
+    /// `running` is false for a disabled one and for one whose name a port
+    /// in the configuration file took.
+    pub(super) fn app_ratflectors_list(&self) -> Value {
+        Value::Array(
+            self.app_rfls
+                .iter()
+                .map(|r| {
+                    json!({
+                        "id": r.name, "name": r.name, "host": r.host, "tcpPort": r.tcp_port,
+                        "address": address(&r.host, r.tcp_port),
+                        "login": r.password.is_some(), "enabled": !r.disabled,
+                        "running": self.ports.get(&r.name).is_some_and(|p| p.from_app),
+                    })
+                })
+                .collect(),
+        )
+    }
+
     /// For support bundles: the ratflectors added in the app, without passwords.
     pub(super) fn app_ratflectors_summary(&self) -> Value {
         Value::Array(
@@ -357,6 +437,7 @@ impl Engine {
                     json!({
                         "name": r.name, "host": r.host, "tcpPort": r.tcp_port,
                         "password": r.password.as_ref().map(|_| "(set, not included)"),
+                        "enabled": !r.disabled,
                     })
                 })
                 .collect(),
@@ -390,5 +471,19 @@ mod tests {
             address("sewx.ratflector.com", 9000),
             "sewx.ratflector.com:9000"
         );
+    }
+
+    #[test]
+    fn stored_lists_without_the_field_are_enabled() {
+        let old: Vec<AppRatflector> =
+            serde_json::from_str(r#"[{"name":"club","host":"h","tcpPort":9000}]"#).unwrap();
+        assert!(!old[0].disabled);
+        // An enabled one is stored as before, so an older engine reads it.
+        assert!(!serde_json::to_string(&old).unwrap().contains("disabled"));
+        let mut off = old[0].clone();
+        off.disabled = true;
+        assert!(serde_json::to_string(&off)
+            .unwrap()
+            .contains(r#""disabled":true"#));
     }
 }

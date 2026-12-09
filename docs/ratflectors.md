@@ -13,7 +13,7 @@ Open **Ratflectors** in the left rail and fill in **Add a ratflector**:
 
 Click **Add and connect**. The port connects at once and its plate appears at the top of the window; no restart is needed. The app keeps the ratflector in its database and connects to it each time the engine starts.
 
-**Edit** changes the host, port or password and reconnects. **Remove** disconnects and forgets it. Both cancel the port's transfers in progress, and chat lines still waiting on it are marked failed.
+**Edit** changes the host, port or password and reconnects. **Remove** disconnects and forgets it. **Disable** disconnects it and keeps its settings, through restarts, until **Enable** connects it again; editing a disabled one leaves it disabled. Remove, Disable and an edit that reconnects all cancel the port's transfers in progress, and chat lines still waiting on it are marked failed.
 
 Ratflectors written in the configuration file (`[[port]]` with `kind = "ratflector"`) are listed too, marked "In the configuration file". The app does not change the file: edit it there and restart the engine. A ratflector added in the app cannot take the name of a port in the file.
 

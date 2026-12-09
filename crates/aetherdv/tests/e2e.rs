@@ -985,6 +985,12 @@ async fn file_and_form_transfer_through_aether_rfd() {
         .as_str()
         .unwrap()
         .contains("<e>W4DRS</e><e>KK4ODA</e>"));
+    // A stored it and says so (ADR-0012).
+    let delivered = wait_for(&mut b_ev, "B delivered", |e| {
+        e.topic == "message.state" && e.data["message"]["state"] == "delivered"
+    })
+    .await;
+    assert_eq!(delivered.data["event"]["hop"], "KK4ODA");
     let events = ask(&b, |reply| {
         Cmd::Message(MsgCmd::Events { id: mid.clone() }, reply)
     })
@@ -996,7 +1002,10 @@ async fn file_and_form_transfer_through_aether_rfd() {
         .iter()
         .map(|e| e["state"].as_str().unwrap())
         .collect();
-    assert_eq!(states, vec!["draft", "queued", "sending", "handed_off"]);
+    assert_eq!(
+        states,
+        vec!["draft", "queued", "sending", "handed_off", "delivered"]
+    );
     // Sending it again is refused; it is no longer a draft.
     assert!(ask(&b, |reply| Cmd::Message(
         MsgCmd::Send {

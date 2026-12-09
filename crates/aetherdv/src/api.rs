@@ -12,7 +12,10 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::engine::{ApiError, Cmd, DiagCmd, EngineHandle, MsgCmd, PosCmd, RouteCmd, E_INVALID};
+use crate::engine::{
+    ApiError, Cmd, DiagCmd, EngineHandle, Ics309, LogCmd, LogQuery, MsgCmd, PosCmd, RouteCmd,
+    E_INVALID,
+};
 
 pub const API_VERSION: &str = "0.1.0";
 const E_METHOD: i64 = -32601;
@@ -84,6 +87,41 @@ fn obj(params: &Value, k: &str) -> Result<Option<serde_json::Map<String, Value>>
     }
 }
 
+/// `log.entries` and `log.export`: `from` and `to` in Unix ms, optional
+/// `port` and `positions`; the export adds the form fields.
+fn log_cmd(method: &str, params: &Value) -> Result<LogCmd, ApiError> {
+    let ms = |k: &str| {
+        params
+            .get(k)
+            .and_then(Value::as_i64)
+            .ok_or_else(|| ApiError::new(E_INVALID, format!("{k}: a time in Unix milliseconds")))
+    };
+    let q = LogQuery {
+        from: ms("from")?,
+        to: ms("to")?,
+        port: opt_s(params, "port").filter(|p| !p.is_empty()),
+        positions: params
+            .get("positions")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    };
+    if method == "log.entries" {
+        return Ok(LogCmd::Entries(q));
+    }
+    let form = Ics309 {
+        incident: opt_s(params, "incident").unwrap_or_default(),
+        operational_period: opt_s(params, "operationalPeriod"),
+        operator_name: opt_s(params, "operatorName").unwrap_or_default(),
+        prepared_by: opt_s(params, "preparedBy").unwrap_or_default(),
+        utc_offset_min: params
+            .get("utcOffsetMin")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .clamp(-14 * 60, 14 * 60) as i32,
+    };
+    Ok(LogCmd::Export(q, form))
+}
+
 fn msg_cmd(method: &str, params: &Value) -> Result<MsgCmd, ApiError> {
     Ok(match method {
         "forms.listTemplates" => MsgCmd::Templates,
@@ -115,6 +153,8 @@ fn msg_cmd(method: &str, params: &Value) -> Result<MsgCmd, ApiError> {
         "messages.cancel" => MsgCmd::Cancel {
             id: s(params, "id")?,
         },
+        "messages.relaySettings" => MsgCmd::RelayGet,
+        "messages.setRelay" => MsgCmd::RelaySet(params.clone()),
         _ => {
             return Err(ApiError::new(
                 E_METHOD,
@@ -394,6 +434,22 @@ async fn session(
                 Ok(id) => ask(&engine, |reply| Cmd::RatflectorRemove { id, reply }).await,
                 Err(e) => Err(e),
             },
+            "ratflectors.list" => ask(&engine, Cmd::Ratflectors).await,
+            "ratflectors.setEnabled" => match (
+                s(&params, "id"),
+                params.get("enabled").and_then(Value::as_bool),
+            ) {
+                (Ok(id), Some(enabled)) => {
+                    ask(&engine, |reply| Cmd::RatflectorSetEnabled {
+                        id,
+                        enabled,
+                        reply,
+                    })
+                    .await
+                }
+                (Err(e), _) => Err(e),
+                (_, None) => Err(ApiError::new(E_INVALID, "enabled: true or false")),
+            },
             "transfers.cancel" => match s(&params, "id") {
                 Ok(id) => ask(&engine, |reply| Cmd::CancelTransfer { id, reply }).await,
                 Err(e) => Err(e),
@@ -542,6 +598,10 @@ async fn session(
                     Err(e) => Err(e),
                 }
             }
+            "log.entries" | "log.export" => match log_cmd(&method, &params) {
+                Ok(c) => ask(&engine, |reply| Cmd::Log(c, reply)).await,
+                Err(e) => Err(e),
+            },
             m if m.starts_with("messages.") || m == "forms.listTemplates" => {
                 match msg_cmd(m, &params) {
                     Ok(c) => ask(&engine, |reply| Cmd::Message(c, reply)).await,

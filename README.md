@@ -15,10 +15,12 @@ Aether DV does what a D-RATS station does: chat, ping, files, ICS-213 messages, 
 - **Repeater awareness.** It reads your radio's UR, R1 and R2 over CI-V and holds data until they send it where you meant: the repeater only, or its linked reflector. It never resends a gateway link command.
 - **It waits for voice users.** On the IC-9700 it hears voice on the channel within half a second and holds data until it ends.
 - **Error-corrected frames** for weak paths. In simulation at 1 bad bit in 100, 98 % of chat lines got through, against none as plain D-RATS frames.
-- **Delivery receipts.** A chat line to another Aether DV station shows **Delivered** with the time, or **No receipt** with **Send again**.
+- **Delivery receipts.** A chat line, ICS-213 message or file sent to another Aether DV station shows **Delivered** once that station has it, with the time.
+- **Store-and-forward relays.** Send an ICS-213 through a well-placed station to one you cannot reach. The relay holds it until the addressee is heard, with limits that protect the radio channel, and the receipt comes back to you.
 - **Honest status.** Nothing is called delivered unless the other station said so.
 - **It picks up after a crash.** Queued chat, messages and transfers are resumed or clearly failed at the next start.
-- **Ratflectors in the app**, with public ones listed, automatic reconnects, and a guide to running your own.
+- **An ICS-309 Communications Log** from the station's own record of chat, messages and files, to print or open in a spreadsheet.
+- **Ratflectors in the app**, which you can disable without removing, with public ones listed, automatic reconnects, and a guide to running your own.
 - **Offline maps**, and live position from a USB GPS or a phone over Wi-Fi.
 - **Setup guides** for each tested radio, a radio test recorder, and a support bundle that never includes your messages or passwords.
 - **Installers and signed updates** for Windows, macOS and Linux.

@@ -13,9 +13,18 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 pub use rusqlite::Error;
 
+mod log;
+pub use log::LoggedMessage;
+
 /// Forward-only migrations, in order. The SQL files insert their own row
 /// into `schema_migrations`.
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../../../spec/storage/0001_initial.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../../../spec/storage/0001_initial.sql")),
+    (
+        2,
+        include_str!("../../../spec/storage/0002_transfer_receipts.sql"),
+    ),
+];
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -80,6 +89,11 @@ pub struct TransferRow {
     pub wrap_warning: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Sends only: when the receiving station said it stored the object
+    /// (ADR-0012), and that station. Set by [`Store::set_transfer_receipt`],
+    /// never by an upsert.
+    pub receipt_at: Option<i64>,
+    pub receipt_by: Option<String>,
 }
 
 fn chat_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatLine> {
@@ -687,6 +701,51 @@ impl Store {
         rows.collect()
     }
 
+    /// Record the end-to-end receipt for a sent object (ADR-0012): every
+    /// finished send to `peer` whose content has this SHA-256 prefix (at
+    /// least 16 hex digits) and no receipt yet. Returns the ids marked.
+    pub fn set_transfer_receipt(
+        &self,
+        sha_prefix: &str,
+        peer: &str,
+        by: &str,
+        at: i64,
+    ) -> Result<Vec<String>> {
+        let Some(like) = sha_like(sha_prefix) else {
+            return Ok(Vec::new());
+        };
+        let mut st = self.conn.prepare(
+            "SELECT id FROM transfers WHERE direction='send' AND state='done' AND receipt_at IS NULL
+             AND sha256 LIKE ?1 AND peer=?2",
+        )?;
+        let ids: Vec<String> = st
+            .query_map(params![like, peer], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in &ids {
+            self.conn.execute(
+                "UPDATE transfers SET receipt_at=?2, receipt_by=?3 WHERE id=?1",
+                params![id, at, by],
+            )?;
+        }
+        Ok(ids)
+    }
+
+    /// When an object with this SHA-256 prefix was last received complete
+    /// from `peer`, if it was (a receipt query is answered only then).
+    pub fn received_object(&self, sha_prefix: &str, peer: &str) -> Result<Option<i64>> {
+        let Some(like) = sha_like(sha_prefix) else {
+            return Ok(None);
+        };
+        self.conn
+            .query_row(
+                "SELECT updated_at FROM transfers WHERE direction='receive' AND state='done'
+                 AND sha256 LIKE ?1 AND peer=?2 ORDER BY updated_at DESC LIMIT 1",
+                params![like, peer],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
     /// One transfer by id, finished or not.
     pub fn transfer(&self, id: &str) -> Result<Option<TransferRow>> {
         self.conn
@@ -777,7 +836,14 @@ impl Store {
 
 const TRANSFER_COLS: &str =
     "id,direction,protocol,peer,port_id,filename,sha256,total_bytes,wire_bytes,block_size,
-    done_bytes,state,state_reason,retries,wrap_warning,created_at,updated_at,message_id";
+    done_bytes,state,state_reason,retries,wrap_warning,created_at,updated_at,message_id,
+    receipt_at,receipt_by";
+
+/// A `LIKE` pattern for a SHA-256 prefix of 16 to 64 hex digits.
+fn sha_like(prefix: &str) -> Option<String> {
+    (prefix.len() >= 16 && prefix.len() <= 64 && prefix.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| format!("{}%", prefix.to_ascii_lowercase()))
+}
 
 fn transfer_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TransferRow> {
     Ok(TransferRow {
@@ -799,6 +865,8 @@ fn transfer_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TransferRow> {
         created_at: r.get(15)?,
         updated_at: r.get(16)?,
         message_id: r.get(17)?,
+        receipt_at: r.get(18)?,
+        receipt_by: r.get(19)?,
     })
 }
 
@@ -838,7 +906,7 @@ mod tests {
     #[test]
     fn migrates_fresh_db() {
         let s = Store::open(None).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 1);
+        assert_eq!(s.schema_version().unwrap(), 2);
     }
 
     #[test]
@@ -871,7 +939,7 @@ mod tests {
                 .unwrap();
         }
         let s = Store::open(Some(&path)).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 1);
+        assert_eq!(s.schema_version().unwrap(), 2);
         assert_eq!(s.chat_history(None, None, 10).unwrap()[0].body, "durable");
         assert_eq!(
             s.ports().unwrap()[0].profile_id.as_deref(),
@@ -898,6 +966,81 @@ mod tests {
     }
 
     #[test]
+    fn transfer_receipts_match_hash_and_peer_and_survive_upserts() {
+        let s = Store::open(None).unwrap();
+        s.upsert_port(&port("p1", "ratflector"), 0).unwrap();
+        let sha = "c0ffee".repeat(10) + "abcd";
+        let mut t = TransferRow {
+            id: "t-send".into(),
+            message_id: None,
+            direction: "send".into(),
+            protocol: "legacy_file".into(),
+            peer: "W4DRS".into(),
+            port_id: Some("p1".into()),
+            filename: "plan.txt".into(),
+            sha256: Some(sha.clone()),
+            total_bytes: 10,
+            wire_bytes: Some(10),
+            block_size: 512,
+            done_bytes: 10,
+            state: "sending".into(),
+            state_reason: None,
+            retries: 0,
+            wrap_warning: false,
+            created_at: 1,
+            updated_at: 1,
+            receipt_at: None,
+            receipt_by: None,
+        };
+        s.upsert_transfer(&t).unwrap();
+        // Not finished yet: no receipt recorded.
+        assert!(s
+            .set_transfer_receipt(&sha[..16], "W4DRS", "W4DRS", 5)
+            .unwrap()
+            .is_empty());
+        t.state = "done".into();
+        s.upsert_transfer(&t).unwrap();
+        // Too short, wrong peer, wrong hash: nothing.
+        assert!(s
+            .set_transfer_receipt(&sha[..8], "W4DRS", "W4DRS", 5)
+            .unwrap()
+            .is_empty());
+        assert!(s
+            .set_transfer_receipt(&sha[..16], "N0CALL", "N0CALL", 5)
+            .unwrap()
+            .is_empty());
+        assert!(s
+            .set_transfer_receipt(&"0".repeat(16), "W4DRS", "W4DRS", 5)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            s.set_transfer_receipt(&sha[..16].to_uppercase(), "W4DRS", "W4DRS", 7)
+                .unwrap(),
+            vec!["t-send".to_string()]
+        );
+        // Only once, and a later upsert keeps it.
+        assert!(s
+            .set_transfer_receipt(&sha[..16], "W4DRS", "W4DRS", 9)
+            .unwrap()
+            .is_empty());
+        t.updated_at = 20;
+        s.upsert_transfer(&t).unwrap();
+        let got = s.transfer("t-send").unwrap().unwrap();
+        assert_eq!(
+            (got.receipt_at, got.receipt_by.as_deref()),
+            (Some(7), Some("W4DRS"))
+        );
+
+        let mut r = t.clone();
+        r.id = "t-recv".into();
+        r.direction = "receive".into();
+        r.peer = "KK4ODA".into();
+        s.upsert_transfer(&r).unwrap();
+        assert_eq!(s.received_object(&sha[..16], "KK4ODA").unwrap(), Some(20));
+        assert_eq!(s.received_object(&sha[..16], "W4DRS").unwrap(), None);
+    }
+
+    #[test]
     fn transfer_upsert_keeps_hash_and_filters_finished() {
         let s = Store::open(None).unwrap();
         s.upsert_port(&port("p1", "ratflector"), 0).unwrap();
@@ -920,6 +1063,8 @@ mod tests {
             wrap_warning: false,
             created_at: 5,
             updated_at: 5,
+            receipt_at: None,
+            receipt_by: None,
         };
         s.upsert_transfer(&t).unwrap();
         assert_eq!(s.transfers(false, 10).unwrap().len(), 1);

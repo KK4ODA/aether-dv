@@ -81,6 +81,10 @@ pub struct FormPath {
     pub mid: Option<String>,
     /// Stations the message has passed through (`<e>`), in order.
     pub hops: Vec<String>,
+    /// `<receipt>1</receipt>`: the sender runs Aether DV and asks the
+    /// station that stores the message for an end-to-end receipt
+    /// (ADR-0012). D-RATS reads `<path>` children by name and ignores it.
+    pub receipt: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,6 +236,7 @@ impl Form {
                             "dst" => path.dst = Some(v),
                             "mid" => path.mid = Some(v),
                             "e" => path.hops.push(v),
+                            "receipt" => path.receipt = v == "1",
                             _ => {}
                         }
                     }
@@ -360,12 +365,16 @@ impl Form {
             s.push('\n');
         }
         let p = &self.path;
-        if p.src.is_some() || p.dst.is_some() || p.mid.is_some() || !p.hops.is_empty() {
+        if p.src.is_some() || p.dst.is_some() || p.mid.is_some() || !p.hops.is_empty() || p.receipt
+        {
             s.push_str("<path>");
             for (tag, v) in [("src", &p.src), ("dst", &p.dst), ("mid", &p.mid)] {
                 if let Some(v) = v {
                     let _ = write!(s, "<{tag}>{}</{tag}>", escape(v));
                 }
+            }
+            if p.receipt {
+                s.push_str("<receipt>1</receipt>");
             }
             for h in &p.hops {
                 let _ = write!(s, "<e>{}</e>", escape(h));
@@ -484,6 +493,19 @@ Call &amp;quot;Ops&amp;quot;.</entry>
         // Unmodelled elements survive a round trip verbatim.
         let legacy = Form::parse(LEGACY_FILLED).unwrap();
         assert_eq!(Form::parse(&legacy.to_xml()).unwrap(), legacy);
+    }
+
+    #[test]
+    fn the_receipt_request_rides_in_the_path() {
+        let mut f = Form::from_template(ICS213).unwrap();
+        f.path.mid = Some("KK4ODA.1.2".into());
+        assert!(!f.to_xml().contains("<receipt>"));
+        f.path.receipt = true;
+        let xml = f.to_xml();
+        assert!(xml.contains("<mid>KK4ODA.1.2</mid><receipt>1</receipt></path>"));
+        assert!(Form::parse(&xml).unwrap().path.receipt);
+        // A legacy form has none.
+        assert!(!Form::parse(LEGACY_FILLED).unwrap().path.receipt);
     }
 
     #[test]

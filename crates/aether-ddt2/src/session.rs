@@ -39,6 +39,14 @@ pub mod chat {
     /// `seq` naming the line. Sent only as an error-corrected frame, which
     /// D-RATS stations can't read, so they never see this type.
     pub const RECEIPT: u8 = 0x41;
+    /// Aether DV only (ADR-0012): the station that stored a message or file
+    /// says so. Payload `1 M <mid> <by> <unix secs>` or `1 F <sha256 hex
+    /// prefix> <by> <unix secs>`. D-RATS ignores chat types it does not
+    /// know (`sessions/chat.py` `incoming_data` has no fallback branch).
+    pub const DELIVERY: u8 = 0x42;
+    /// Aether DV only (ADR-0012): the sender asks whether a message or file
+    /// was stored. Payload `1 M <mid>` or `1 F <sha256 hex prefix>`.
+    pub const DELIVERY_QUERY: u8 = 0x43;
 }
 
 /// Stateful session frame types (`sessions/stateful.py`).

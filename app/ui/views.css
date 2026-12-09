@@ -155,6 +155,7 @@ textarea.field { height: auto; min-height: 120px; padding: var(--s3); resize: ve
 .compose-form { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s3) var(--s4); max-width: 760px; }
 .compose-form label { display: grid; gap: 2px; color: var(--text-3); font-size: var(--fs-xs); min-width: 0; }
 .compose-form .field { width: 100%; min-width: 0; }
+.compose-form label.check { display: flex; align-items: center; gap: var(--s3); color: var(--text-1); font-size: inherit; }
 /* One field per row when the form is narrow. */
 @container (max-width: 520px) {
   .compose-form > *, .ics-grid > * { grid-column: 1 / -1; }
@@ -383,6 +384,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .rflview .rfl-list { margin-bottom: var(--s5); }
 .rflview .acts { display: inline-flex; gap: var(--s2); }
 .rflview .grid td.addr { font-variant-numeric: tabular-nums; }
+.rflview tr.rfl-off td:not(:last-child) { color: var(--text-3); }
 .rflview .grid.wrap td { white-space: normal; height: auto; padding: var(--s2) var(--s4); vertical-align: top; }
 .rfl-guide { border-top: 1px solid var(--line-hair); margin-top: var(--s5); }
 .rfl-guide p { max-width: 72ch; }
@@ -408,3 +410,22 @@ body.resizing { cursor: col-resize; user-select: none; }
 .manual a { color: var(--text-1); }
 .manual h2[id] { scroll-margin-top: var(--s4); }
 
+/* ---- Log (ICS-309) ---- */
+.logview .lede { color: var(--text-2); margin: 0 0 var(--s5); max-width: 72ch; }
+.log-filters { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s5); align-items: flex-end; margin-bottom: var(--s4); }
+.log-filters .lf { display: flex; flex-direction: column; gap: var(--s1); color: var(--text-2); font-size: var(--fs-sm); }
+.log-filters .lf.check { flex-direction: row; align-items: center; height: 30px; gap: var(--s2); color: var(--text-1); font-size: var(--fs-md); }
+.log-filters select.field { min-width: 150px; }
+.log-count { margin: 0 0 var(--s2); font-size: var(--fs-sm); }
+.log-table { margin-bottom: var(--s5); }
+.log-table .tablewrap { max-height: 55vh; border: 1px solid var(--line-hair); border-radius: var(--r-md); }
+.log-table .grid td { height: auto; padding: 5px var(--s4); vertical-align: top; }
+.log-table .grid td.t, .log-table .grid td.mid { font-variant-numeric: tabular-nums; color: var(--text-2); }
+.log-table .grid td.mid { font-family: var(--font-wire); font-size: var(--fs-sm); }
+.log-table .grid td.msg { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 200px; width: 100%; }
+.log-table .grid td.msg .st { font-size: var(--fs-sm); margin-left: var(--s2); }
+.log-table .grid td.own { color: var(--own); font-style: italic; }
+.log-form { max-width: 900px; }
+.log-saved ul { list-style: none; margin: var(--s2) 0 0; padding: 0; }
+.log-saved li { padding: var(--s1) 0; }
+.log-saved .path { font-family: var(--font-wire); font-size: var(--fs-sm); overflow-wrap: anywhere; }

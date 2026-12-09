@@ -22,16 +22,20 @@ use crate::station::{Effect, Station};
 use crate::xfer::{self, Class, Dir, Snapshot, Transfers, XEffect};
 use aether_link::scheduler::PathPreset;
 
+mod delivery;
 mod diag;
+mod log;
 mod messages;
 mod positions;
 mod radio;
 mod ratflectors;
 mod receipts;
 mod recovery;
+mod relay;
 mod repeater;
 use crate::capture::Tap;
 pub use diag::DiagCmd;
+pub use log::{Ics309, LogCmd, LogQuery, LOG_ROW_LIMIT};
 pub use messages::MsgCmd;
 pub use positions::PosCmd;
 pub use receipts::MAX_CHAT_SENDS;
@@ -140,6 +144,8 @@ pub enum Cmd {
     Message(MsgCmd, Reply<Value>),
     /// `diag.*`.
     Diag(DiagCmd, Reply<Value>),
+    /// `log.entries` and `log.export` (ICS-309).
+    Log(LogCmd, Reply<Value>),
     /// Positions (`stations.positions`, `stations.sendPosition`,
     /// `position.settings`, `position.configure`, `position.reset`).
     Position(PosCmd, Reply<Value>),
@@ -178,6 +184,14 @@ pub enum Cmd {
         id: String,
         reply: Reply<Value>,
     },
+    /// Connect or disconnect a ratflector added in the app, keeping it.
+    RatflectorSetEnabled {
+        id: String,
+        enabled: bool,
+        reply: Reply<Value>,
+    },
+    /// The ratflectors added in the app, including disabled ones.
+    Ratflectors(Reply<Value>),
 }
 
 /// A ratflector to add in the app.
@@ -251,6 +265,7 @@ fn transfer_json(t: &TransferRow, saved: Option<&PathBuf>) -> Value {
         "doneBytes": t.done_bytes, "blockSize": t.block_size, "state": t.state,
         "stateReason": t.state_reason, "priority": 50, "retries": t.retries,
         "rateBps": null, "wrapWarning": t.wrap_warning, "savedPath": saved,
+        "receiptAt": t.receipt_at, "receiptBy": t.receipt_by,
     })
 }
 
@@ -433,6 +448,10 @@ struct Engine {
     recovery: Option<recovery::Recovery>,
     /// Ratflectors added in the app.
     app_rfls: Vec<ratflectors::AppRatflector>,
+    /// End-to-end receipts for messages and files (ADR-0012).
+    delivery: delivery::Delivery,
+    /// Store-and-forward relaying of messages (design note 13).
+    relay: relay::Relay,
 }
 
 impl Engine {
@@ -522,6 +541,7 @@ impl Engine {
             }
             PortEvt::Frame { port, frame, ecc } => {
                 let now = self.now();
+                self.delivery_on_frame(&port, &frame, ecc);
                 if !self.receipts_on_frame(&port, &frame, ecc).await {
                     self.log(
                         "debug",
@@ -699,12 +719,16 @@ impl Engine {
                 let _ = self
                     .store
                     .station_heard(&callsign, &port, path_kind, unix_ms());
+                self.relay_heard();
                 self.publish(
                     "station.heard",
                     json!({ "callsign": callsign, "portId": port, "pathKind": path_kind }),
                 );
             }
             Effect::Software { callsign, text } => {
+                if text.starts_with("Aether DV") {
+                    self.note_aether(&callsign);
+                }
                 let _ = self.store.station_software(&callsign, &text);
                 self.publish(
                     "station.heard",
@@ -746,6 +770,13 @@ impl Engine {
             Cmd::RatflectorRemove { id, reply } => {
                 let res = self.ratflector_remove(&id).await;
                 let _ = reply.send(res);
+            }
+            Cmd::RatflectorSetEnabled { id, enabled, reply } => {
+                let res = self.ratflector_set_enabled(&id, enabled).await;
+                let _ = reply.send(res);
+            }
+            Cmd::Ratflectors(reply) => {
+                let _ = reply.send(Ok(self.app_ratflectors_list()));
             }
             Cmd::ChatSend {
                 port,
@@ -997,6 +1028,10 @@ impl Engine {
                 let res = self.on_diag_cmd(d);
                 let _ = reply.send(res);
             }
+            Cmd::Log(c, reply) => {
+                let res = self.on_log_cmd(c);
+                let _ = reply.send(res);
+            }
             Cmd::Transfers {
                 include_finished,
                 limit,
@@ -1096,6 +1131,8 @@ impl Engine {
         self.recovery_tick().await;
         self.route_tick().await;
         self.receipts_tick().await;
+        self.delivery_tick();
+        self.relay_tick().await;
         self.access_check_tick();
         self.gps_beacon_tick().await;
         let effs = self.xfers.poll(self.now());
@@ -1133,6 +1170,8 @@ impl Engine {
             wrap_warning: s.wrap_warning,
             created_at: meta.created_at,
             updated_at: now,
+            receipt_at: None,
+            receipt_by: None,
         }
     }
 
@@ -1163,6 +1202,13 @@ impl Engine {
                     }
                     if let Some(mid) = row.message_id.clone() {
                         self.on_message_transfer(&mid, &s);
+                    }
+                    if s.dir == Dir::Send && s.state == "done" && s.class == Class::File {
+                        if let Some(sha) = &row.sha256 {
+                            let obj =
+                                delivery::Object::File(sha[..delivery::SHA_DIGITS].to_string());
+                            self.delivery_awaits(&s.port, &s.peer, obj);
+                        }
                     }
                     if matches!(s.state, "done" | "failed") {
                         let what = match (s.dir, s.state) {
@@ -1204,7 +1250,7 @@ impl Engine {
                         .map(|b| format!("{b:02x}"))
                         .collect::<String>();
                     if let Some(m) = self.xfer_meta.get_mut(&key) {
-                        m.sha256 = Some(sha);
+                        m.sha256 = Some(sha.clone());
                     }
                     if class == Class::Form {
                         self.on_form_received(&port, &peer, &data);
@@ -1227,6 +1273,16 @@ impl Engine {
                                     json!({ "id": id, "path": path, "bytes": data.len() }),
                                 );
                                 self.saved_files.insert(id, path);
+                            }
+                            if self.owes_receipt(&port, &peer, false, true) {
+                                let r = delivery::Receipt {
+                                    obj: delivery::Object::File(
+                                        sha[..delivery::SHA_DIGITS].to_string(),
+                                    ),
+                                    by: self.station.callsign.clone(),
+                                    at_secs: unix_ms() / 1000,
+                                };
+                                self.send_delivery_receipt(&port, &peer, &r);
                             }
                         }
                         Err(err) => self.log(
@@ -1287,7 +1343,15 @@ impl Engine {
                 },
             )
             .map_err(|e| ApiError::new(E_INVALID, e))?;
-        self.xfer_meta.insert(key, XferMeta::new(message_id));
+        let mut meta = XferMeta::new(message_id);
+        // Names the object in its end-to-end receipt (ADR-0012).
+        meta.sha256 = Some(
+            Sha256::digest(content)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+        );
+        self.xfer_meta.insert(key, meta);
         self.apply_xfer(effs).await;
         let id = self
             .xfer_meta
@@ -1664,6 +1728,14 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         }).collect::<Vec<_>>(),
     });
     let (gps_tx, mut gps_rx) = mpsc::channel::<(u64, crate::gps::GpsEvt)>(64);
+    // Stations whose version reply said Aether DV (ADR-0012).
+    let known_aether: Vec<String> = store
+        .stations()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, _, sw, _)| sw.as_deref().is_some_and(|t| t.starts_with("Aether DV")))
+        .map(|(c, ..)| c)
+        .collect();
     let mut engine = Engine {
         evt_tx: evt_tx.clone(),
         scanners: HashMap::new(),
@@ -1691,8 +1763,11 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         receipts: receipts::Receipts::new(cfg.receipt_wait_s),
         recovery: None,
         app_rfls: Vec::new(),
+        delivery: delivery::Delivery::new(cfg.receipt_wait_s, known_aether),
+        relay: relay::Relay::default(),
     };
     engine.open_app_ratflectors();
+    engine.load_relay_settings();
     for (port, note) in start_notes {
         engine.log("info", Some(&port), &note);
     }

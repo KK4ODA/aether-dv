@@ -1,6 +1,6 @@
 # Features compared with D-RATS
 
-Aether DV speaks the D-RATS protocol, so it does what a D-RATS station does on the air and adds what D-RATS lacks: repeater awareness, error correction, delivery receipts, and recovery after a crash. This page lists the features both have, the ones only Aether DV has, and what is planned. It describes Aether DV 0.3.24 and D-RATS 0.4.2 (commit d0e7a39).
+Aether DV speaks the D-RATS protocol, so it does what a D-RATS station does on the air and adds what D-RATS lacks: repeater awareness, error correction, delivery receipts, and recovery after a crash. This page lists the features both have, the ones only Aether DV has, and what is planned. It describes Aether DV 0.3.25 and D-RATS 0.4.2 (commit d0e7a39).
 
 Each Aether DV feature names how far it has been tested:
 - **On air**: between real stations over RF, through a repeater or on simplex.
@@ -26,6 +26,7 @@ Each Aether DV feature names how far it has been tested:
 | DV slow data and DV Fast Data | Fast Data is a radio setting for both programs | On air (Fast Data: IC-9700 and TM-D750) |
 | Ratflector client, with password login | Yes | D-RATS's own ratflector |
 | Ratflector server | `aetherdv-rfd`, built from source on Linux | Simulated |
+| Relay messages through other stations | Along a route the sender writes (`RELAY;STATION`, the D-RATS form), off by default, with limits on radio ports. No static routes yet | Simulated |
 
 ## Features only Aether DV has
 
@@ -48,15 +49,18 @@ Each Aether DV feature names how far it has been tested:
 **Reliability**
 - **Error-corrected frames.** Each frame goes out as small packets with error correction and as many spare packets. In a simulation at 1 bad bit in 100, 98 % of chat lines arrived, against none as plain D-RATS frames. Only Aether DV stations read them; **D-RATS compatible mode** sends plain frames. *Simulated; weak-path bit errors measured on air.*
 - **Delivery receipts for chat** ([ADR-0011](adr/0011-chat-receipts.md)). A line to one Aether DV station shows **Delivered** with the time. Without a receipt it is sent again (up to 3 sends), then shows **No receipt** with **Send again**. *On air.*
+- **Receipts for messages and files** ([ADR-0012](adr/0012-message-and-file-receipts.md)). An ICS-213 message or a file sent to an Aether DV station shows **Delivered** once that station has stored it, with its call sign and the time. If the receipt is lost, the sender asks again, up to 3 times. A D-RATS station ignores the request. *Simulated.*
+- **Store-and-forward relays with receipts** ([design note 13](13-resilient-servers-and-relays.md) §2.4). Send an ICS-213 through one or two relays with **Relay through**. A relay holds it until the addressee is heard, then sends it on. The relay operator sets the largest message and the number per hour on radio ports, and how long a message is held. The addressee's receipt comes back through the relays, so the sender sees **Delivered**; a D-RATS relay forwards the message but returns nothing. *Simulated.*
 - **Honest delivery states.** A file or form to a D-RATS station shows **handed off** when every block was acknowledged, never "delivered". A line to everyone shows **Transmitted** once it is on the air.
 - **Picks up after a crash.** The message store survives a crash. At the next start the engine resends chat lines queued less than an hour before, resends unfinished messages, and fails cut-off transfers so none stays stuck. *Simulated (restart and soak tests).*
 - **Ratflector reconnects.** Reconnects with back-off and detects a dead connection with a keepalive. Queued chat goes out after the reconnect. *Simulated.*
 - **A ratflector server that drops duplicates.** `aetherdv-rfd` drops repeated frames that the D-RATS ratflector forwards again. *Simulated.*
 
 **Ease of use**
-- **Ratflectors in the app.** Add, edit and remove ratflectors with no restart. A list of public ratflectors and a guide to running a private one are built in. *D-RATS's own ratflector.*
+- **Ratflectors in the app.** Add, edit, disable and remove ratflectors with no restart. A list of public ratflectors and a guide to running a private one are built in. *D-RATS's own ratflector.*
 - **Offline maps.** Download the area on screen at a chosen detail; the size is shown first. The map then works with no internet.
 - **Position from a phone.** Live position from a phone app such as GPS2IP over Wi-Fi, with each of its connection methods, as well as from a USB or serial GPS. Automatic position reports go out only after moving 200 m.
+- **ICS-309 Communications Log.** **Log** lists a period's chat, status, messages and files from the station's own record, and saves them as a printable ICS-309 form and a CSV file. Blank lines on the last page take traffic written by hand. *Simulated.*
 - **Conversation tabs.** A tab per radio port, an All traffic tab, and a tab per station, with unread counts. Keyboard shortcuts for sending, switching tabs, and clearing.
 - **Installers and signed updates** for Windows, macOS (Apple silicon) and Linux (.deb, .rpm, AppImage). The app offers each update and checks its signature before installing it.
 
@@ -73,13 +77,13 @@ On the roadmap (phases D to F in [the roadmap](08-risks-and-roadmap.md)):
 - **Fast Data chosen per station.** Use Fast Data toward stations whose path has been proven to carry it, and slow data toward the rest ([ADR-0005](adr/0005-fast-data-mode-policy.md)).
 - **Measured speed-ups over D-RATS** from sender-side tuning alone, with no change for the D-RATS station, each kept only with a gain of 10 % or more.
 - **A performance report**: goodput and delay on slow data and Fast Data, D-RATS against Aether DV.
-- **Resumable transfers and end-to-end message receipts** between Aether DV stations, if the test data shows the need.
+- **Resumable transfers** between Aether DV stations, if the test data shows the need.
 - **Screen-reader support**, checked view by view.
 - **Release builds of `aetherdv-rfd`**, including the Raspberry Pi, and code-signed Windows and notarised macOS installers.
 - **A protocol specification** and a ratflector server guide.
 
 Proposed in design notes, awaiting a decision:
-- **Store-and-forward relays** that carry messages over RF when a site loses its internet, and ratflector clusters across sites with automatic failover ([design note 13](13-resilient-servers-and-relays.md)).
+- **Relays that find the route themselves**, from reachability shared over the internet, with precedence order and an air-time budget on RF; and ratflector clusters across sites with automatic failover ([design note 13](13-resilient-servers-and-relays.md)).
 - **Faster internet paths**: direct links between stations, a unicast relay, and AREDN or HamWAN networks ([design note 12](12-fast-ip-paths.md)).
 - **Analog FM** through a packet TNC (KISS or AGWPE) ([design note 11](11-analog-fm-mode.md)).
 - **Hosting a ratflector from the app.**
@@ -87,7 +91,7 @@ Proposed in design notes, awaiting a decision:
 ## What D-RATS has that Aether DV does not yet
 
 - Forms other than ICS-213 (HICS-260, radiogram, memo, email), and a form designer.
-- Store-and-forward routing of messages through other stations.
+- Static routes (`routes.txt`) and a default route for messages. Aether DV relays only along a route the sender writes.
 - Sending its own station status.
 - Remote file and form listing and pulling, and position requests.
 - Scheduled broadcasts (QSTs), an email gateway, Winlink, and sockets over a session.

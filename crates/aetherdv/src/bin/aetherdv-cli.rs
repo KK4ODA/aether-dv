@@ -14,9 +14,14 @@
 //!   transfers [all]               active transfers (or all, newest first)
 //!   cancel ID                     cancel an active transfer
 //!   ics213 CALL SUBJECT MESSAGE [field=value...]
-//!                                 create an ICS-213 draft to CALL (prints its id)
+//!                                 create an ICS-213 draft to CALL (prints its id);
+//!                                 RELAY;CALL sends it through a relay
 //!   msg-send ID [PORT]            send (or retry) a message; PORT defaults to
 //!                                 where CALL was last heard
+//!   msg-cancel ID                 stop a queued or sending message
+//!   link PORT drats|ecc           D-RATS compatible mode on or off for PORT
+//!   relay [on|off] [maxRfBytes=N] [perHourRf=N] [holdHours=N]
+//!                                 show or change the relay settings
 //!   messages [FOLDER]             inbox, outbox, sent, drafts (default: all)
 //!   msg ID                        show a message's fields and delivery events
 //!   positions [CALL]              latest position of every station, or CALL's history
@@ -376,6 +381,50 @@ fn main() {
             let r = c.call("messages.send", json!({ "id": args[1], "portId": args.get(2) }));
             println!("{}", message(&r));
         }
+        "link" if args.len() == 3 && matches!(args[2].as_str(), "drats" | "ecc") => {
+            c.call("ports.setLink", json!({ "id": args[1], "mode": args[2] }));
+            println!(
+                "{}: {}",
+                args[1],
+                if args[2] == "drats" { "D-RATS compatible mode (plain frames)" } else { "error-corrected frames" }
+            );
+        }
+        "msg-cancel" if args.len() == 2 => {
+            let r = c.call("messages.cancel", json!({ "id": args[1] }));
+            println!("{}", message(&r));
+        }
+        "relay" => {
+            let mut set = serde_json::Map::new();
+            for a in &args[1..] {
+                match a.as_str() {
+                    "on" => {
+                        set.insert("enabled".into(), json!(true));
+                    }
+                    "off" => {
+                        set.insert("enabled".into(), json!(false));
+                    }
+                    kv => {
+                        let (k, v) = kv.split_once('=').unwrap_or_else(|| die(&format!("expected on, off or key=number, got {kv}")));
+                        let n: u64 = v.parse().unwrap_or_else(|_| die(&format!("{k} must be a number")));
+                        set.insert(k.into(), json!(n));
+                    }
+                }
+            }
+            let r = if set.is_empty() {
+                c.call("messages.relaySettings", json!({}))
+            } else {
+                c.call("messages.setRelay", Value::Object(set))
+            };
+            println!(
+                "relaying {}  largest on radio {} B  {} per hour on radio ({} in the last hour)  hold {} h  waiting {}",
+                if r["enabled"] == true { "on" } else { "off" },
+                r["maxRfBytes"],
+                r["perHourRf"],
+                r["sentRfLastHour"],
+                r["holdHours"],
+                r["held"]
+            );
+        }
         "messages" => {
             let folder = args.get(1).cloned();
             for m in c.call("messages.list", json!({ "folder": folder })).as_array().cloned().unwrap_or_default() {
@@ -506,6 +555,6 @@ fn main() {
                 }
             }
         }
-        _ => die("usage: aetherdv-cli [--api ADDR] [--token-file PATH] ports|stations|send PORT DST TEXT|history [PORT] [N]|ping PORT CALL|version PORT CALL|send-file PORT CALL PATH [--confirm-reflector]|route PORT [confirm|check|apply --confirm]|repeaters PORT [use|add|remove CALL_M [SCOPE] [NAME]]|pause PORT [MINUTES]|resume PORT|repeater-check PORT|transfers [all]|cancel ID|ics213 CALL SUBJECT MESSAGE|msg-send ID [PORT]|messages [FOLDER]|msg ID|positions [CALL]|send-position PORT [dprs|nmea]|radio-mode PORT [fast|slow --confirm]|capture-start PORT|capture-stop PORT|log [N]|bundle [captures]|test start|mark|finish|status|tail"),
+        _ => die("usage: aetherdv-cli [--api ADDR] [--token-file PATH] ports|stations|send PORT DST TEXT|history [PORT] [N]|ping PORT CALL|version PORT CALL|send-file PORT CALL PATH [--confirm-reflector]|route PORT [confirm|check|apply --confirm]|repeaters PORT [use|add|remove CALL_M [SCOPE] [NAME]]|pause PORT [MINUTES]|resume PORT|repeater-check PORT|transfers [all]|cancel ID|ics213 CALL[;CALL] SUBJECT MESSAGE|msg-send ID [PORT]|msg-cancel ID|link PORT drats|ecc|relay [on|off] [maxRfBytes=N] [perHourRf=N] [holdHours=N]|messages [FOLDER]|msg ID|positions [CALL]|send-position PORT [dprs|nmea]|radio-mode PORT [fast|slow --confirm]|capture-start PORT|capture-stop PORT|log [N]|bundle [captures]|test start|mark|finish|status|tail"),
     }
 }

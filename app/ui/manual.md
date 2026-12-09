@@ -1,6 +1,6 @@
 # Aether DV manual
 
-This manual describes Aether DV 0.3.24.
+This manual describes Aether DV 0.3.25.
 
 Aether DV sends chat, files, ICS-213 messages, and position reports over D-STAR DV data and over ratflectors on the internet. It speaks the D-RATS protocol, so it works with D-RATS stations.
 
@@ -137,33 +137,84 @@ The app sends files up to 4 MB. At DV slow data rates a large file takes hours, 
 
 Messages holds ICS-213 general messages, in the format D-RATS uses for forms.
 
-The folders are Inbox, Outbox, Sent, and Drafts. Each row shows the station, the time, the subject, and the state. Select a row, or press Enter on it, to read the message.
+The folders are Inbox, Outbox, Sent, and Drafts. Each row shows the station, the time, the subject, and the state. A message sent through a relay shows its addressee and relays, for example `W4DRS via W4DOC`. Select a row, or press Enter on it, to read the message.
 
 ### Writing a message
 
 1. Click **New ICS-213**.
 2. Enter **Send to station (callsign)**.
 3. Leave **Send via** on **Where the station was last heard**, or choose a port.
-4. Fill in the ICS-213 boxes: Incident, To, Position, From, Position, Subject, and Message.
-5. Click **Send**, or **Cancel** to stop.
+4. To reach a station you cannot hear, enter one or two relay stations in **Relay through (optional)**, separated by spaces. See Relays below.
+5. Fill in the ICS-213 boxes: Incident, To, Position, From, Position, Subject, and Message.
+6. Click **Send**, or **Cancel** to stop.
 
-A draft has **Send**. A failed message has **Retry**.
+A draft has **Send**. A failed message has **Retry**. A message that is **Queued** or **Sending** has **Cancel**, which stops it and marks it **Failed**.
 
 ### Delivery
 
 The **Delivery** panel shows the message's state and a timeline of what happened, with the port and the evidence for each step. The states are **Draft**, **Queued**, **Sending**, **Handed off**, **Delivered**, **Unconfirmed**, **Failed**, **Expired**, and **Received**.
 
-**Handed off** means the receiving station acknowledged every block. D-RATS sends no delivery receipt, so a message to a D-RATS station stops at **Handed off**. Aether DV never shows **Delivered** without end-to-end evidence.
+**Handed off** means the receiving station acknowledged every block. An Aether DV station that stores a message addressed to it then sends a receipt, and the message becomes **Delivered**. The timeline names the station that stored it and the time. D-RATS sends no receipt, so a message to a D-RATS station stops at **Handed off**. Aether DV never shows **Delivered** without a receipt.
+
+A receipt is one short transmission. If none arrives within twice the receipt wait (90 seconds by default), the app asks the station again, up to three times, with the wait doubling each time. It asks only a station known to run Aether DV. A message that gets no answer stays **Handed off**. The asking stops when the engine restarts, but a receipt that arrives later still counts.
+
+### Relays
+
+A relay is a station that holds a message for a station out of reach and sends it on when it hears that station. Use one when the addressee cannot hear you but can hear a third station, such as a well-placed EOC or a hilltop station.
+
+To send through a relay, enter its call sign in **Relay through (optional)**. Aether DV sends the message to the first relay. Each relay sends it to the next station on the route, and the last one sends it to the addressee. A route has at most three stations, counting the addressee. The message detail shows the whole route under **Route**.
+
+When the addressee stores the message, its receipt travels back along the same stations, and the message becomes **Delivered** at your station. Until then it shows **Handed off**, which here means the first relay has it.
+
+To relay for others, click **Relay** above the message list:
+
+| Setting | What it does | Default |
+|---|---|---|
+| **Relay messages for other stations** | Turns relaying on. With it off, a message routed through this station stays in its Inbox. | Off |
+| **Largest message on a radio port (bytes)** | Larger messages are relayed only over a ratflector. | 8192 |
+| **Messages per hour on radio ports** | A limit on relayed messages sent on radio ports, to keep the channel free. | 10 |
+| **Hold for (hours)** | A message that waits longer is marked **Expired**. | 24 |
+
+Click **Save** to apply. The panel shows how many messages are waiting.
+
+A message being relayed sits in the relay station's Outbox, marked **Relaying for** and the call sign of the station that wrote it. It stays **Queued** until its next station is heard on any port within the last hour, then goes on that port. The relay operator can **Cancel** it. A relay refuses a message that has already passed through it or has passed through four stations.
+
+The route uses the same form as D-RATS, `RELAY;STATION`. A D-RATS station forwards a message routed through it when its "Automatically forward messages" setting is on, which is the D-RATS default. Aether DV relays a message from a D-RATS station in the same way. D-RATS sends no receipt, so a message that reaches or passes a D-RATS station stays **Handed off**.
 
 ## Transfers
 
 Transfers lists every file sent and received. To send a file, use **Send file…** in Chat.
 
-The table shows the file, the direction, the station, the port, the state, the progress, and the retries. A send ends at **Handed off** when every block is acknowledged. A receive ends at **Received**. A failed transfer shows the reason. While a port's channel is held, the state also names why, and the transfer's timers are paused.
+The table shows the file, the direction, the station, the port, the state, the progress, and the retries. A send shows **Handed off** when every block is acknowledged, and **Delivered** when the receiving station says it stored the file. Hover over **Delivered** to see the station and the time. Only Aether DV stations send this receipt. A receive ends at **Received**. A failed transfer shows the reason. While a port's channel is held, the state also names why, and the transfer's timers are paused.
 
 A file over 256 blocks is marked "⚠ large". A D-RATS receiver can lose data in such a file without either side noticing.
 
 **Cancel** stops a transfer. **Show file** opens the folder with a received file selected. **Open received files** opens the received files folder.
+
+## Log
+
+Log lists your station's traffic in a period and saves it as an ICS-309 Communications Log, the form a station keeps during an incident. It needs a connection to the engine.
+
+The entries come from the engine's record of traffic: chat lines, station status, ICS-213 messages, and files, sent and received. Pings, version requests, and echo tests are left out. A message is listed from the time it was first sent, or when it was received. A draft that was never sent is not listed.
+
+Choose the period under **Period**: **Today since midnight**, **Last 12 hours**, **Last 24 hours**, or **From and to** with a start and an end. **Port** shows one port's traffic, or **All ports**. **Include position reports** adds the position reports sent and received. In the first three periods, new traffic appears as it arrives. **Refresh** reads the list again.
+
+Each row shows the time, who sent it (**From**), who it was for (**To**), the message number of an ICS-213 message (**Msg #**), the text, and the port. The text is the chat line, the message subject, or the file name and size. For a file sent or received the D-RATS way, the size is the compressed size. A message this station relayed for another has `Relayed:` before its subject, the writer under **From**, and the addressee and relays under **To**, such as `W4DRS via W4DOC`. A state follows the text when it is not the usual one, such as **Delivered**, **Handed off**, **Not sent yet**, or **Failed**.
+
+The list holds the first 5000 entries of a period. With more, it says so; choose a shorter period.
+
+### Saving an ICS-309
+
+1. Choose the period and the port.
+2. Fill in **Incident name**. **Radio operator name** and **Prepared by** (name and call sign) are optional. The app keeps all three on this computer.
+3. Click **Save ICS-309**.
+
+The engine writes two files to the Logs folder (see [Files and folders](#files-and-folders)), named after the incident and the time saved, such as `ICS-309 Flood drill 2026-12-09 1430.html`. Characters that a file name cannot hold become spaces. An earlier file of the same name is kept, and the new one gets a number. In the desktop app, **Show file** shows each file in its folder.
+
+- The `.html` file is the form, black on white, to print from a web browser or save as PDF. It has the incident name, the operational period, the radio operator, the station ID, the log, who prepared it and when, and page numbers. Each page holds 25 lines. The last page is filled with blank lines for traffic written in by hand, such as voice traffic.
+- The `.csv` file has the same entries for a spreadsheet, with the date, time, direction, kind, state, and port of each. A text that starts with `=`, `+`, `-`, or `@` gets an apostrophe in front, so a spreadsheet does not run it as a formula.
+
+Your call sign is the station ID and follows the radio operator's name. Times in both files are in this computer's time zone at the time you save, and each page names the zone.
 
 ## The port panel
 
@@ -266,7 +317,9 @@ The serial and phone methods were tested with a simulated GPS on one computer. A
 
 A ratflector relays D-RATS traffic between stations over the internet. Every station connected to one hears every other, as on a shared channel. Nothing is stored for stations that are not connected.
 
-Ratflectors added in the app have **Edit** and **Remove**. Those in the configuration file show **Edit in the file**.
+Ratflectors added in the app have **Disable**, **Edit**, and **Remove**. Those in the configuration file show **Edit in the file**.
+
+**Disable** disconnects a ratflector and keeps its settings. Its plate and chat tab go away, and it is no longer offered in **Send via**. The list shows it as **Disabled**, with **Enable** to connect again. It stays disabled after a restart. Disabling cancels transfers in progress on it, and the app asks first when there are any. Chat lines waiting on it are marked as not sent.
 
 ### Adding a ratflector
 
@@ -277,7 +330,7 @@ Ratflectors added in the app have **Edit** and **Remove**. Those in the configur
 5. Enter a **Password** only if the operator gave you one. The user name sent is your call sign.
 6. Click **Add and connect**.
 
-Editing ends with **Save and reconnect**. Saving or removing cancels transfers in progress on that ratflector.
+Editing ends with **Save and reconnect**. Saving or removing cancels transfers in progress on that ratflector. A disabled ratflector is edited with **Save**, and it stays disabled.
 
 The public list comes from the D-RATS project. It does not say which servers are up. Several belong to ARES groups that carry real traffic, so keep tests there to a few lines, a ping, and one small file.
 
@@ -369,6 +422,7 @@ Some things differ from D-RATS:
 
 - D-RATS chat has no receipts. Lines to a D-RATS station show **Transmitted**.
 - A message or file to a D-RATS station ends at **Handed off**, because D-RATS sends no delivery receipt.
+- An ICS-213 message from Aether DV asks for a receipt with one extra element in the form's path. D-RATS reads the path by element name and ignores it.
 - Aether DV accepts incoming files up to `max_incoming_kib`, 4096 KiB by default, and eight at a time. A larger offer is refused, and D-RATS reports it as interrupted.
 - Received file names are made safe. An existing file is never overwritten: a second copy gets a number, such as `report (1).txt`.
 - Aether DV never asks a sender to resume. It honours a resume that D-RATS asks of it.
@@ -394,7 +448,7 @@ aetherdv --config ic9700.toml
 aetherdv-cli --api 127.0.0.1:7373 --token-file PATH COMMAND
 ```
 
-Its commands include `ports`, `stations`, `send PORT DST TEXT`, `ping PORT CALL`, `send-file PORT CALL PATH`, `transfers`, `route PORT`, `bundle`, and `tail`. Run `aetherdv-cli` with no command for the full list.
+Its commands include `ports`, `stations`, `send PORT DST TEXT`, `ping PORT CALL`, `send-file PORT CALL PATH`, `transfers`, `route PORT`, `ics213 CALL SUBJECT MESSAGE`, `msg-send ID`, `msg-cancel ID`, `link PORT drats|ecc`, `relay [on|off]`, `bundle`, and `tail`. `relay` with no argument shows the relay settings; `relay on perHourRf=5` turns relaying on and sets a limit. Run `aetherdv-cli` with no command for the full list.
 
 `aetherdv-bench` runs scripted tests against one station through a running engine. Two more tools are built from the source and are not in the installer: `aetherdv-cap show FILE` decodes a capture file, and `aetherdv-rfd` is the ratflector server.
 
@@ -409,6 +463,7 @@ Its commands include `ports`, `stations`, `send PORT DST TEXT`, `ping PORT CALL`
 | Engine console log | `aetherdv-console.log` in `%APPDATA%\org.aetherdv.desktop` |
 | Previous run's console log | `aetherdv-console.prev.log` in the same folder |
 | Offline maps | The `maps` folder in `%APPDATA%\org.aetherdv.desktop` |
+| ICS-309 logs | `Documents\Aether DV\Logs\CALL`. With `files_dir` set, a `Logs` folder beside it |
 | Captures and bundles | The path is shown when they are written |
 
 On macOS the app data folder is `~/Library/Application Support/org.aetherdv.desktop`. On Linux it is `~/.local/share/org.aetherdv.desktop`.
