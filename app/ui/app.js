@@ -509,13 +509,13 @@ function fmtPos(lat, lon) {
 function renderAll() {
   renderRail();
   renderRailPos();
-  if (!S.connected && !['radios', 'sounds', 'ratflectors', 'manual'].includes(S.view)) {
+  if (!S.connected && !['radios', 'sounds', 'ratflectors', 'manual', 'log'].includes(S.view)) {
     renderConnect();
     return;
   }
   if (!S.connected) {
-    // Setup help, sound settings and the manual don't need the engine.
-    ({ radios: renderRadios, sounds: renderSounds, ratflectors: renderRatflectors, manual: renderManual })[S.view]($('#main'));
+    // Setup help, sound settings and the manual don't need the engine; Log says it does.
+    ({ radios: renderRadios, sounds: renderSounds, ratflectors: renderRatflectors, manual: renderManual, log: renderLog })[S.view]($('#main'));
     return;
   }
   $('#mycall').textContent = S.me;
@@ -523,7 +523,7 @@ function renderAll() {
   renderRail();
   renderDrawer();
   const main = $('#main');
-  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, stations: renderStations, position: renderPosition, map: renderMap, ratflectors: renderRatflectors, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics, manual: renderManual };
+  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, log: renderLog, stations: renderStations, position: renderPosition, map: renderMap, ratflectors: renderRatflectors, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics, manual: renderManual };
   (views[S.view] || renderChat)(main);
   if (S.portOpen) renderPort();
 }
@@ -3659,6 +3659,238 @@ function findRadio(id) {
   return [null, null];
 }
 
+// ---------------------------------------------------------------- log
+// The station's traffic for a period, from the engine's record
+// (log.entries), and the ICS-309 Communications Log saved from it
+// (log.export). The form fields are kept on this computer.
+let LogView = null;
+const LOG_FORM_KEY = 'aether.log.form';
+const LOG_RANGES = [
+  ['today', 'Today since midnight'],
+  ['12h', 'Last 12 hours'],
+  ['24h', 'Last 24 hours'],
+  ['custom', 'From and to'],
+];
+// States shown next to a row; the usual outcome (transmitted, received) shows nothing.
+const LOG_STATES = {
+  delivered: ['ok', 'Delivered'], handed_off: ['ok', 'Handed off'], queued: ['pending', 'Not sent yet'],
+  sending: ['pending', 'Sending'], offering: ['pending', 'Offering'], opening: ['pending', 'Opening'],
+  unconfirmed: ['unknown', 'Unconfirmed'], failed: ['fail', 'Failed'], expired: ['fail', 'Expired'], cancelled: ['fail', 'Cancelled'],
+};
+
+function localInput(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// The chosen period in Unix ms, or an error in words.
+function logPeriod(V) {
+  const now = Date.now();
+  if (V.range === 'today') {
+    const d = new Date(now);
+    d.setHours(0, 0, 0, 0);
+    return { from: d.getTime(), to: now + 1000 };
+  }
+  if (V.range === '12h') return { from: now - 12 * 3600e3, to: now + 1000 };
+  if (V.range === '24h') return { from: now - 24 * 3600e3, to: now + 1000 };
+  const from = new Date(V.from).getTime();
+  const to = new Date(V.to).getTime();
+  if (Number.isNaN(from) || Number.isNaN(to)) return { err: 'Enter a start and an end.' };
+  if (to <= from) return { err: 'The end must be after the start.' };
+  return { from, to };
+}
+
+function renderLog(main) {
+  if (LogView && main.contains(LogView.el)) {
+    if (LogView.connected !== S.connected) {
+      drawLogFilters();
+      drawLogForm();
+      logLoad();
+    } else if (S.connected && LogView.range !== 'custom' && Date.now() - LogView.loadedAt > 5000) {
+      // New traffic shows up in a rolling period without a click.
+      clearTimeout(LogView.timer);
+      LogView.timer = setTimeout(logLoad, 1000);
+    }
+    return;
+  }
+  const kept = loadPref(LOG_FORM_KEY, {});
+  const now = Date.now();
+  LogView = {
+    range: 'today', from: localInput(now - 12 * 3600e3), to: localInput(now + 60e3), port: '', positions: false,
+    rows: [], truncated: false, err: '', loadedAt: 0, timer: null, connected: null,
+    form: { incident: kept.incident || '', operator: kept.operator || '', preparedBy: kept.preparedBy || '' },
+    saving: false, saveErr: '', saved: null,
+  };
+  LogView.filters = h('div', { class: 'log-filters' });
+  LogView.table = h('div', { class: 'log-table' });
+  LogView.formEl = h('div', { class: 'posform log-form' });
+  LogView.el = h('div', { class: 'doc logview' },
+    h('div', { class: 'doc-head' }, h('h1', {}, 'Log')),
+    h('p', { class: 'lede' }, 'Your station\'s traffic in a period: chat, status, messages, and files, sent and received, from the engine\'s record. Save it as an ICS-309 Communications Log to print or hand over.'),
+    LogView.filters, LogView.table, LogView.formEl);
+  drawLogFilters();
+  drawLogForm();
+  logLoad();
+  main.replaceChildren(LogView.el);
+  main.scrollTop = 0;
+}
+
+function drawLogFilters() {
+  const V = LogView;
+  V.connected = S.connected;
+  if (!S.connected) {
+    V.filters.replaceChildren(h('p', { class: 'muted' }, 'Connect to the engine to see the log.'));
+    return;
+  }
+  const change = (k) => (e) => {
+    V[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    if (k === 'range') drawLogFilters();
+    logLoad();
+  };
+  const ports = S.ports.map((p) => h('option', { value: p.id, selected: V.port === p.id ? true : null }, p.name || p.id));
+  fill(V.filters,
+    h('label', { class: 'lf' }, h('span', {}, 'Period'),
+      h('select', { class: 'field', id: 'log-range', onchange: change('range') },
+        ...LOG_RANGES.map(([v, w]) => h('option', { value: v, selected: V.range === v ? true : null }, w)))),
+    V.range === 'custom' ? [
+      h('label', { class: 'lf' }, h('span', {}, 'From'), h('input', { class: 'field', type: 'datetime-local', id: 'log-from', value: V.from, onchange: change('from') })),
+      h('label', { class: 'lf' }, h('span', {}, 'To'), h('input', { class: 'field', type: 'datetime-local', id: 'log-to', value: V.to, onchange: change('to') })),
+    ] : null,
+    h('label', { class: 'lf' }, h('span', {}, 'Port'),
+      h('select', { class: 'field', id: 'log-port', onchange: change('port') },
+        h('option', { value: '', selected: V.port ? null : true }, 'All ports'), ...ports)),
+    h('label', { class: 'lf check' }, h('input', { type: 'checkbox', id: 'log-pos', checked: V.positions ? true : null, onchange: change('positions') }), ' Include position reports'),
+    h('button', { class: 'btn quiet', type: 'button', onclick: logLoad }, 'Refresh'));
+}
+
+async function logLoad() {
+  const V = LogView;
+  if (!V || !S.connected) {
+    if (V) drawLogTable();
+    return;
+  }
+  clearTimeout(V.timer);
+  const p = logPeriod(V);
+  V.loadedAt = Date.now();
+  if (p.err) {
+    V.err = p.err;
+    V.rows = [];
+    drawLogTable();
+    return;
+  }
+  try {
+    const r = await Engine.call('log.entries', { from: p.from, to: p.to, port: V.port || null, positions: V.positions });
+    if (LogView !== V) return;
+    V.rows = r.rows;
+    V.truncated = r.truncated;
+    V.limit = r.limit;
+    V.span = p;
+    V.err = '';
+  } catch (e) {
+    V.err = e.message.charAt(0).toUpperCase() + e.message.slice(1);
+    V.rows = [];
+  }
+  drawLogTable();
+}
+
+function logTime(at, multiDay) {
+  const d = new Date(at);
+  return multiDay ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hms(at)}` : hms(at);
+}
+
+function drawLogTable() {
+  const V = LogView;
+  if (!S.connected) {
+    V.table.replaceChildren();
+    return;
+  }
+  if (V.err) {
+    V.table.replaceChildren(h('p', { class: 'error-text', role: 'alert' }, V.err));
+    return;
+  }
+  const n = V.rows.length;
+  if (!n) {
+    V.table.replaceChildren(h('p', { class: 'empty' }, 'No traffic in this period.'));
+    return;
+  }
+  const span = V.span || logPeriod(V);
+  const multiDay = new Date(span.from).toDateString() !== new Date(span.to - 1001).toDateString();
+  const count = h('p', { class: 'muted log-count', role: 'status' },
+    V.truncated ? `Showing the first ${V.limit} entries. Choose a shorter period to see the rest.`
+      : `${n} ${n === 1 ? 'entry' : 'entries'}.`);
+  const portName = (id) => { const p = S.ports.find((x) => x.id === id); return p ? p.name : id || ''; };
+  V.table.replaceChildren(count, h('div', { class: 'tablewrap' }, h('table', { class: 'grid' },
+    h('thead', {}, h('tr', {}, ...['Time', 'From', 'To', 'Msg #', 'Message', 'Port'].map((c) => h('th', { scope: 'col' }, c)))),
+    h('tbody', {}, ...V.rows.map((r) => {
+      const st = LOG_STATES[r.state];
+      return h('tr', {},
+        h('td', { class: 't' }, logTime(r.at, multiDay)),
+        h('td', { class: `call${r.from === S.me ? ' own' : ''}` }, r.from),
+        h('td', { class: `call${r.to === S.me ? ' own' : ''}` }, r.to),
+        h('td', { class: 'mid' }, r.msgNo || ''),
+        h('td', { class: 'msg' }, r.text, st ? [' ', h('span', { class: `st ${st[0]}` }, st[1])] : null),
+        h('td', {}, portName(r.port)));
+    })))));
+}
+
+function drawLogForm() {
+  const V = LogView;
+  if (!S.connected) {
+    V.formEl.replaceChildren();
+    return;
+  }
+  const F = V.form;
+  const field = (id, label, k, hint, attrs = {}) => h('div', { class: 'prow' },
+    h('label', { for: id }, label),
+    h('div', { class: 'pctl' }, h('input', {
+      class: 'field', id, value: F[k], autocomplete: 'off', maxlength: 120,
+      oninput: (e) => {
+        F[k] = e.target.value;
+        try { localStorage.setItem(LOG_FORM_KEY, JSON.stringify(F)); } catch { /* not kept */ }
+      }, ...attrs,
+    }), hint ? h('p', { class: 'muted hint' }, hint) : null));
+  const tauri = window.__TAURI__ && window.__TAURI__.core;
+  const file = (label, path) => h('li', {}, h('span', { class: 'muted' }, `${label}: `), h('span', { class: 'path' }, path), tauri ? [' ', showFileButton(path)] : null);
+  V.formEl.replaceChildren(h('fieldset', {}, h('legend', {}, 'ICS-309'),
+    field('log-incident', 'Incident name', 'incident', null, { placeholder: 'Required' }),
+    field('log-operator', 'Radio operator name', 'operator', `Your call sign, ${S.me}, goes next to it and in Station ID.`),
+    field('log-prepared', 'Prepared by', 'preparedBy', 'Name and call sign.'),
+    h('div', { class: 'pos-actions' },
+      h('button', { class: 'btn primary', type: 'button', disabled: V.saving ? true : null, onclick: logSave }, 'Save ICS-309'),
+      h('p', { class: 'muted hint' }, 'Saves the entries above as a page to print and as a CSV file for a spreadsheet, in the Logs folder.')),
+    V.saveErr ? h('p', { class: 'error-text', role: 'alert' }, V.saveErr) : null,
+    V.saved ? h('div', { class: 'log-saved', role: 'status' },
+      h('p', { class: 'ok-text' }, `Saved ${V.saved.rows} ${V.saved.rows === 1 ? 'entry' : 'entries'}${V.saved.truncated ? `, the first ${V.limit || 5000} of the period` : ''}.`),
+      h('ul', {}, file('Page to print', V.saved.html), file('Spreadsheet', V.saved.csv))) : null));
+}
+
+async function logSave() {
+  const V = LogView;
+  const F = V.form;
+  V.saveErr = '';
+  V.saved = null;
+  const p = logPeriod(V);
+  if (p.err) V.saveErr = p.err;
+  else if (!F.incident.trim()) V.saveErr = 'Enter the incident name.';
+  if (V.saveErr) {
+    drawLogForm();
+    return;
+  }
+  V.saving = true;
+  drawLogForm();
+  try {
+    V.saved = await Engine.call('log.export', {
+      from: p.from, to: p.to, port: V.port || null, positions: V.positions,
+      incident: F.incident, operatorName: F.operator, preparedBy: F.preparedBy,
+      utcOffsetMin: -new Date().getTimezoneOffset(),
+    });
+  } catch (e) {
+    V.saveErr = e.message.charAt(0).toUpperCase() + e.message.slice(1);
+  }
+  V.saving = false;
+  if (LogView === V) drawLogForm();
+}
+
 // ---------------------------------------------------------------- ratflectors
 // Ratflectors added here are kept by the engine (ratflectors.add/edit/
 // remove/setEnabled); those in the configuration file are listed, not
@@ -4271,9 +4503,10 @@ function renderSounds(main) {
 // ---------------------------------------------------------------- routing
 function route() {
   const v = (location.hash || '#chat').slice(1);
-  S.view = ['chat', 'messages', 'transfers', 'stations', 'position', 'map', 'ratflectors', 'radios', 'sounds', 'diagnostics', 'manual'].includes(v) ? v : 'chat';
+  S.view = ['chat', 'messages', 'transfers', 'log', 'stations', 'position', 'map', 'ratflectors', 'radios', 'sounds', 'diagnostics', 'manual'].includes(v) ? v : 'chat';
   if (S.view === 'position') PosForm = null; // fresh from the engine's settings
   if (S.view === 'ratflectors') RflView = null;
+  if (S.view === 'log') LogView = null;
   if (S.view !== 'chat') $('#main').replaceChildren();
   if (S.view === 'messages' && S.connected) loadMessages().then(render);
   render();

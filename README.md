@@ -18,6 +18,7 @@ Aether DV does what a D-RATS station does: chat, ping, files, ICS-213 messages, 
 - **Delivery receipts.** A chat line to another Aether DV station shows **Delivered** with the time, or **No receipt** with **Send again**.
 - **Honest status.** Nothing is called delivered unless the other station said so.
 - **It picks up after a crash.** Queued chat, messages and transfers are resumed or clearly failed at the next start.
+- **An ICS-309 Communications Log** from the station's own record of chat, messages and files, to print or open in a spreadsheet.
 - **Ratflectors in the app**, with public ones listed, automatic reconnects, and a guide to running your own.
 - **Offline maps**, and live position from a USB GPS or a phone over Wi-Fi.
 - **Setup guides** for each tested radio, a radio test recorder, and a support bundle that never includes your messages or passwords.

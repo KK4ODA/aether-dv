@@ -24,6 +24,7 @@ use aether_link::scheduler::PathPreset;
 
 mod delivery;
 mod diag;
+mod log;
 mod messages;
 mod positions;
 mod radio;
@@ -34,6 +35,7 @@ mod relay;
 mod repeater;
 use crate::capture::Tap;
 pub use diag::DiagCmd;
+pub use log::{Ics309, LogCmd, LogQuery, LOG_ROW_LIMIT};
 pub use messages::MsgCmd;
 pub use positions::PosCmd;
 pub use receipts::MAX_CHAT_SENDS;
@@ -142,6 +144,8 @@ pub enum Cmd {
     Message(MsgCmd, Reply<Value>),
     /// `diag.*`.
     Diag(DiagCmd, Reply<Value>),
+    /// `log.entries` and `log.export` (ICS-309).
+    Log(LogCmd, Reply<Value>),
     /// Positions (`stations.positions`, `stations.sendPosition`,
     /// `position.settings`, `position.configure`, `position.reset`).
     Position(PosCmd, Reply<Value>),
@@ -1022,6 +1026,10 @@ impl Engine {
             }
             Cmd::Diag(d, reply) => {
                 let res = self.on_diag_cmd(d);
+                let _ = reply.send(res);
+            }
+            Cmd::Log(c, reply) => {
+                let res = self.on_log_cmd(c);
                 let _ = reply.send(res);
             }
             Cmd::Transfers {

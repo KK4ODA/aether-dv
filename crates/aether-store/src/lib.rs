@@ -13,6 +13,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 pub use rusqlite::Error;
 
+mod log;
+pub use log::LoggedMessage;
+
 /// Forward-only migrations, in order. The SQL files insert their own row
 /// into `schema_migrations`.
 const MIGRATIONS: &[(i64, &str)] = &[
