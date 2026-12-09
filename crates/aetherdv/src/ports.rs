@@ -17,6 +17,7 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
 pub mod packet;
+pub mod rpmi;
 
 /// Commands to a port (from the engine, and from the radio's CI-V session).
 #[derive(Debug)]
@@ -156,7 +157,7 @@ pub fn ecc_items(wire: &[u8], cap: Option<usize>, receipts: &[u16]) -> Option<Ec
     let mut out: Vec<Vec<u8>> = Vec::new();
     for pkt in aether_fec::encode_packets(&raw, &p) {
         match out.last_mut() {
-            Some(last) if cap.map_or(true, |c| last.len() + pkt.len() <= c) => last.extend(pkt),
+            Some(last) if cap.is_none_or(|c| last.len() + pkt.len() <= c) => last.extend(pkt),
             _ => out.push(pkt),
         }
     }
@@ -1221,7 +1222,7 @@ pub async fn run_serial(
             }
             let r = report(&mut sched, now(), unix_ms(), &persist);
             if last_report.as_ref() != Some(&r) {
-                let changed = last_report.as_ref().map_or(true, |l| {
+                let changed = last_report.as_ref().is_none_or(|l| {
                     (l.state, l.why, l.queued == 0) != (r.state, r.why, r.queued == 0)
                 });
                 if changed {

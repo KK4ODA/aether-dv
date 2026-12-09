@@ -177,10 +177,9 @@ impl Engine {
         self.receipts
             .seen
             .retain(|_, &mut t| now.saturating_sub(t) < SEEN_MS);
-        self.receipts.out.retain(|_, p| {
-            p.gave_up_at
-                .map_or(true, |t| now.saturating_sub(t) < LATE_MS)
-        });
+        self.receipts
+            .out
+            .retain(|_, p| p.gave_up_at.is_none_or(|t| now.saturating_sub(t) < LATE_MS));
         let due: Vec<i64> = self
             .receipts
             .out

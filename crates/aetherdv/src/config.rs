@@ -517,6 +517,22 @@ pub enum PortConfig {
         #[serde(default)]
         route: Option<RouteConfig>,
     },
+    /// An HF or FM data modem through RPMI (design note 14 §3).
+    Rpmi {
+        name: String,
+        /// aether, vara-hf, vara-fm, mercury, data2g or adapter.
+        modem: String,
+        /// The modem's command port (or, for `adapter`, the RPMI adapter).
+        address: Option<String>,
+        /// Hz, where the modem offers a choice (VARA HF: 500, 2300, 2750).
+        bandwidth: Option<i64>,
+        /// Hang up after this many seconds with nothing to send or receive.
+        #[serde(default = "default_idle_s")]
+        idle_s: u64,
+        /// Answer calls to this station.
+        #[serde(default = "default_true")]
+        listen: bool,
+    },
     /// An FM radio through a sound modem or TNC (design note 14 §2).
     Packet {
         name: String,
@@ -551,6 +567,9 @@ pub enum PortConfig {
     },
 }
 
+fn default_idle_s() -> u64 {
+    60
+}
 fn default_kiss() -> String {
     "kiss".into()
 }
@@ -630,7 +649,8 @@ impl PortConfig {
         match self {
             PortConfig::Ratflector { name, .. }
             | PortConfig::Serial { name, .. }
-            | PortConfig::Packet { name, .. } => name,
+            | PortConfig::Packet { name, .. }
+            | PortConfig::Rpmi { name, .. } => name,
         }
     }
 }
@@ -683,6 +703,22 @@ impl Config {
         for p in &c.ports {
             if let PortConfig::Packet { .. } = p {
                 p.check_packet(&c.callsign).map_err(ConfigError::Invalid)?;
+            }
+            if let PortConfig::Rpmi {
+                name,
+                modem,
+                address,
+                idle_s,
+                ..
+            } = p
+            {
+                crate::ports::rpmi::Modem::from_config(modem, address.as_deref())
+                    .map_err(|e| ConfigError::Invalid(format!("port {name}: {e}")))?;
+                if !(10..=3600).contains(idle_s) {
+                    return Err(ConfigError::Invalid(format!(
+                        "port {name}: idle_s must be 10 to 3600"
+                    )));
+                }
             }
             if let PortConfig::Serial {
                 civ: Some(civ),

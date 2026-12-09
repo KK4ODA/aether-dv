@@ -52,6 +52,20 @@ const PORT_KINDS = {
       { k: 'repeater', label: 'Through an FM repeater', type: 'bool' },
     ],
   },
+  rpmi: {
+    label: 'HF or FM modem',
+    blurb: 'A data modem that connects to one station at a time: Aether HF, VARA HF, VARA FM, Mercury or Data2G, through RadioPost\'s modem interface (RPMI). The other station runs Aether DV too.',
+    template: { kind: 'rpmi', name: 'HF', modem: 'aether' },
+    summary: (p) => `${({ aether: 'Aether HF', 'vara-hf': 'VARA HF', 'vara-fm': 'VARA FM', mercury: 'Mercury', data2g: 'Data2G', adapter: 'RPMI adapter' })[p.modem] || p.modem} at ${p.address || (p.modem === 'adapter' ? '127.0.0.1:8600' : '127.0.0.1:8300')}`,
+    fields: [
+      { k: 'name', label: 'Name', type: 'text', req: true },
+      { k: 'modem', label: 'Modem', type: 'select', req: true, options: [['aether', 'Aether HF (its VARA-compatible port)'], ['vara-hf', 'VARA HF'], ['vara-fm', 'VARA FM'], ['mercury', 'Mercury'], ['data2g', 'Data2G'], ['adapter', 'An RPMI adapter already running']] },
+      { k: 'address', label: 'Modem address', type: 'text', opt: true, ph: '127.0.0.1:8300', hint: 'The modem\'s command port: 127.0.0.1:8300 unless you changed it. For an RPMI adapter, its port, 127.0.0.1:8600 by default.' },
+      { k: 'bandwidth', label: 'Bandwidth (Hz)', type: 'number', opt: true, ph: 'the modem\'s own', hint: 'VARA HF and Aether HF: 500, 2300 or 2750.' },
+      { k: 'idle_s', label: 'Hang up after (s)', type: 'number', opt: true, ph: '60', hint: '10 to 3600 seconds with nothing to send or receive.' },
+      { k: 'listen', label: 'Answer calls', type: 'bool', on: true },
+    ],
+  },
   ratflector: {
     label: 'Ratflector',
     blurb: 'A D-RATS server on the internet. Every station connected to it hears every other.',
@@ -117,7 +131,8 @@ function profField(f, value, onchange) {
   const id = `pf-${f.k.replace(/\W/g, '-')}`;
   let ctl;
   const read = () => {
-    if (f.type === 'bool') return ctl.checked ? true : undefined;
+    // A checkbox on by default (`on`) writes only `false`; others only `true`.
+    if (f.type === 'bool') return f.on ? (ctl.checked ? undefined : false) : (ctl.checked ? true : undefined);
     const raw = ctl.value.trim();
     if (raw === '') return f.opt || f.type === 'select' ? undefined : '';
     if (f.type === 'number') return Number.isFinite(Number(raw)) ? Number(raw) : raw;
@@ -130,7 +145,7 @@ function profField(f, value, onchange) {
       f.opt ? h('option', { value: '' }, 'Default') : null,
       ...opts.map(([v, l]) => h('option', { value: v, selected: String(value) === v }, l)));
   } else if (f.type === 'bool') {
-    ctl = h('input', { type: 'checkbox', id, checked: !!value });
+    ctl = h('input', { type: 'checkbox', id, checked: f.on ? value !== false : !!value });
   } else {
     ctl = h('input', {
       class: 'field', id, type: f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text',

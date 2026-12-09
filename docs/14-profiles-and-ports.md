@@ -102,8 +102,9 @@ idle_s = 60              # hang up after this long with nothing to send or recei
 listen = true            # answer calls to this station
 ```
 
-- For `aether`, `vara-*`, `mercury` and `data2g` the engine runs RadioPost's adapter in-process on a loopback port of its own (`radiopost_aether::serve::listen`, `radiopost_mercury::serve::listen_speaking`), then connects to it as an RPMI host. For `adapter` it connects to `address` directly. One code path, the host's, does the rest.
-- The crates come from RadioPost by git, pinned to a commit: `rpmi` (serde, serde_json), `radiopost-mercury` (rpmi), `radiopost-aether` (rpmi, tungstenite 0.30). Tungstenite 0.30 is a second version beside the 0.29 the API server uses. RadioPost is edition 2024, so Aether DV's minimum Rust becomes 1.85.
+- For `vara-hf`, `vara-fm`, `mercury` and `data2g` the engine runs RadioPost's VARA-style bridge in-process on a loopback port of its own (`radiopost_mercury::serve::listen_speaking`), then connects to it as an RPMI host. For `adapter` it connects to `address` directly. One code path, the host's, does the rest.
+- `aether` uses the same bridge, in VARA HF's dialect, against Aether HF's VARA-compatible port (8300), which answers `CHAT OFF`, `MYCALL` and the bandwidth commands (Aether HF `core/aetherd/src/host/vara.rs:294-384`). RadioPost's own Aether adapter (`radiopost-aether`, over Aether HF's control API, with broadcasts) is not built in: its tungstenite 0.30 brings `chacha20`, `const-oid` and `hybrid-array`, and the project adds no new crates. An operator who wants it runs RadioPost's `radiopost-aether` program and chooses `adapter`.
+- The crates come from RadioPost by git, pinned to commit `8fc125b`: `rpmi` (serde, serde_json) and `radiopost-mercury` (rpmi). Nothing else is added to the build. RadioPost is edition 2024, so Aether DV's minimum Rust becomes 1.85. `rpmi` turns on serde_json's `preserve_order`, and Cargo turns a feature on for the whole build, so every JSON object Aether DV writes now keeps its keys in insertion order instead of alphabetical order. JSON readers do not depend on key order; one test compared text and now does not.
 
 ### 3.3 Behaviour
 

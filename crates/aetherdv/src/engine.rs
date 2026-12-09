@@ -312,6 +312,15 @@ pub fn arq_config(path_kind: &str, repeater: bool) -> SenderConfig {
             c.rto_initial = 5_000;
             c.rto_min = 1_000;
         }
+        "rf_link" => {
+            // The modem corrects errors and retries; an over on HF can
+            // take most of a minute, so the first wait is long.
+            c.block_size = 1024;
+            c.path_rate_bps = u32::MAX;
+            c.per_over_ms = 0;
+            c.rto_initial = 60_000;
+            c.rto_min = 5_000;
+        }
         "rf_packet" => {
             // About 100 B/s at 1200 baud; a 200-byte block is one UI
             // frame with its D-RATS envelope.
@@ -1546,6 +1555,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         let (kind, path_kind, row_kind, profile) = match pc {
             PortConfig::Ratflector { .. } => ("ratflector", "internet", "ratflector", None),
             PortConfig::Packet { .. } => ("packet", "rf_packet", "radio_packet", None),
+            PortConfig::Rpmi { .. } => ("rpmi", "rf_link", "modem_rpmi", None),
             PortConfig::Serial { mode, profile, .. } => (
                 "serial",
                 if mode == "fast" { "rf_fast" } else { "rf_slow" },
@@ -1631,7 +1641,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                         duty_window_s: rc.duty_window_s,
                         piece_gap_ms: rc.piece_gap_ms,
                     },
-                    infer_voice: route.as_ref().map_or(true, |r| r.infer_voice),
+                    infer_voice: route.as_ref().is_none_or(|r| r.infer_voice),
                     start_held: !crate::route::Guard::new(r.clone(), civ_capable, 30)
                         .gate(0)
                         .is_open(),
@@ -1681,6 +1691,28 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                     link: LinkMode::parse(&link).unwrap_or(LinkMode::Ecc),
                 };
                 tokio::spawn(run_packet(params, rx, evt_tx.clone()));
+            }
+            PortConfig::Rpmi {
+                name,
+                modem,
+                address,
+                bandwidth,
+                idle_s,
+                listen,
+            } => {
+                use crate::ports::rpmi::{run_rpmi, Modem, RpmiParams};
+                let params = RpmiParams {
+                    tap: tap.clone(),
+                    name,
+                    callsign: cfg.callsign.clone(),
+                    modem: Modem::from_config(&modem, address.as_deref())
+                        .expect("checked when the configuration was read"),
+                    bandwidth,
+                    idle_ms: idle_s * 1000,
+                    listen,
+                    app: format!("Aether DV {}", crate::station::VERSION),
+                };
+                tokio::spawn(run_rpmi(params, rx, evt_tx.clone()));
             }
         }
         let link_mode = match pc {
@@ -1794,6 +1826,10 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 "profile": profile, "mode": mode, "flow": flow, "link": link, "chatSends": chat_sends,
                 "route": route.as_ref().map(|r| json!({ "via": r.via, "repeater": r.repeater, "scope": r.scope, "recheckMin": r.recheck_min, "inferVoice": r.infer_voice, "answerBroadcast": r.answer_broadcast })),
                 "civ": civ.as_ref().map(|c| json!({ "path": c.path, "baud": c.baud, "addr": c.addr, "allowSet": c.allow_set })),
+            }),
+            PortConfig::Rpmi { name, modem, address, bandwidth, idle_s, listen } => json!({
+                "kind": "rpmi", "name": name, "modem": modem, "address": address,
+                "bandwidth": bandwidth, "idleS": idle_s, "listen": listen,
             }),
             PortConfig::Packet { name, protocol, host, tcp_port, serial, agw_port, modem, digipeaters, link, repeater, .. } => json!({
                 "kind": "packet", "name": name, "protocol": protocol, "host": host, "tcpPort": tcp_port,

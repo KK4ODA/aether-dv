@@ -348,6 +348,7 @@ The **Ports** box lists the ports in order. **Edit** opens a port's form, **Up**
 | **D-STAR radio** | An Icom or Kenwood D-STAR radio on a USB or serial port: **Data port**, **Radio**, **Data mode**, **Frame format**, and an optional **CI-V port** and **Route** |
 | **Ratflector** | A D-RATS server on the internet: **Host**, **Port**, **Password**, and **Disabled** |
 | **Packet modem** | An FM radio through a sound modem or TNC, in KISS or AGWPE: see Packet modems below |
+| **HF or FM modem** | A data modem that connects to one station at a time: see HF and FM modems below |
 
 Position and GPS are set under **My position**. The profile's own position settings are kept as written.
 
@@ -369,6 +370,21 @@ A packet modem port sends Aether DV traffic through any FM radio, using a sound 
 - **Frame format** works as on a D-STAR radio. Error-corrected frames also recover a packet the modem dropped.
 - Tick **Through an FM repeater** to leave room for voice users, as on a D-STAR repeater.
 - The timing assumes about 100 bytes a second at 1200 baud. That figure is an estimate until it is measured on the air.
+
+### HF and FM modems
+
+An HF or FM modem port carries Aether DV traffic through a data modem: Aether HF, VARA HF, VARA FM, Mercury, or Data2G. Aether DV drives the modem through RadioPost's modem interface (RPMI), the way RadioPost does. The station at the other end must run Aether DV and the same modem.
+
+1. Start the modem program and set it up for your radio with its own instructions. Leave its host port at 8300 unless you need another.
+2. Add a port of kind **HF or FM modem**, choose the **Modem**, and enter the **Modem address** if it is not `127.0.0.1:8300`.
+3. Save and restart. The plate shows the modem's name when it is reached.
+
+- The modem makes a connection to one station at a time. When something is waiting for a station, Aether DV calls it, sends, and hangs up after **Hang up after (s)** with nothing to send or receive (60 seconds by default). Traffic for another station waits until the link has been quiet for 2 seconds.
+- A call that fails, because the station does not answer, fails what was waiting for it with the modem's reason. A message then shows **Failed** and can be retried or sent through a relay; a chat line shows **Not sent**.
+- Chat to everyone needs a modem that carries broadcasts. Where it does not, the plate says one station at a time, and such a line shows **Not sent**.
+- **Answer calls** lets other stations call this one. Clear it to call out only.
+- **Aether HF** uses Aether HF's VARA-compatible port. To use Aether HF's own interface, with its broadcasts, run RadioPost's `radiopost-aether` adapter and choose **An RPMI adapter already running**.
+- The modem corrects errors and resends, so frames go plain. Receipts for messages and files work as on any other port.
 
 Ratflectors added, changed, disabled or removed under **Ratflectors** are written to the running profile at once. Close the profile and open it again to see them in **Station**. Ratflectors that earlier versions kept apart from the file are moved into the profile at the first start.
 
