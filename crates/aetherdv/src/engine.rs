@@ -978,10 +978,7 @@ impl Engine {
                         self.apply_xfer(effs).await;
                         Ok(json!({ "id": id, "state": "failed", "stateReason": "cancelled" }))
                     }
-                    None => Err(ApiError::new(
-                        E_NOT_FOUND,
-                        format!("no active transfer {id}"),
-                    )),
+                    None => self.cancel_stored_transfer(&id),
                 };
                 let _ = reply.send(res);
             }

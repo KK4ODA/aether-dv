@@ -134,4 +134,44 @@ impl Engine {
             }
         }
     }
+
+    /// Cancel a transfer the engine no longer tracks: one left unfinished
+    /// by an earlier run, or one whose session is gone. Marks the row
+    /// failed so lists stop showing it.
+    pub(super) fn cancel_stored_transfer(&mut self, id: &str) -> Result<Value, ApiError> {
+        let row = self
+            .store
+            .transfer(id)
+            .map_err(|e| ApiError::new(E_INTERNAL, e.to_string()))?;
+        let Some(row) = row else {
+            return Err(ApiError::new(E_NOT_FOUND, format!("no transfer {id}")));
+        };
+        if matches!(row.state.as_str(), "done" | "failed" | "cancelled") {
+            return Err(ApiError::new(
+                E_NOT_FOUND,
+                format!("transfer {id} has already ended ({})", row.state),
+            ));
+        }
+        self.store
+            .fail_transfer(id, "cancelled", unix_ms())
+            .map_err(|e| ApiError::new(E_INTERNAL, e.to_string()))?;
+        let dir = if row.direction == "send" {
+            "to"
+        } else {
+            "from"
+        };
+        self.log(
+            "info",
+            row.port_id.as_deref(),
+            &format!(
+                "cancelled {} {dir} {}, which had no live session [transfer {id}]",
+                row.filename, row.peer
+            ),
+        );
+        if let Ok(Some(row)) = self.store.transfer(id) {
+            let saved = self.saved_files.get(&row.id);
+            self.publish("transfer.progress", transfer_json(&row, saved));
+        }
+        Ok(json!({ "id": id, "state": "failed", "stateReason": "cancelled" }))
+    }
 }

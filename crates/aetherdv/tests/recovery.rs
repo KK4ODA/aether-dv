@@ -258,3 +258,70 @@ async fn work_left_by_a_stopped_engine_is_picked_up_at_the_next_start() {
     );
     srv.shutdown().await;
 }
+
+/// A transfer the engine is not tracking (its session ended without a
+/// final state, or an older engine left it) can still be cancelled; the
+/// row is marked failed and the lists stop showing it.
+#[tokio::test]
+async fn cancel_ends_a_transfer_with_no_live_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("a.db");
+    let a = engine::start(&config("KK4ODA", 9, &db)).unwrap();
+    let mut ev = a.events.subscribe();
+    let now = now_ms();
+    Store::open(Some(&db))
+        .unwrap()
+        .upsert_transfer(&TransferRow {
+            id: "t-orphan".into(),
+            message_id: None,
+            direction: "receive".into(),
+            protocol: "legacy_file".into(),
+            peer: "KK4ODA-1".into(),
+            port_id: Some("net".into()),
+            filename: "test_2kb.txt".into(),
+            sha256: None,
+            total_bytes: 0,
+            wire_bytes: None,
+            block_size: 512,
+            done_bytes: 0,
+            state: "offering".into(),
+            state_reason: None,
+            retries: 0,
+            wrap_warning: false,
+            created_at: now,
+            updated_at: now,
+        })
+        .unwrap();
+
+    let res = ask(&a, |reply| Cmd::CancelTransfer {
+        id: "t-orphan".into(),
+        reply,
+    })
+    .await
+    .unwrap();
+    assert_eq!(res["stateReason"], "cancelled");
+    let e = wait_for(&mut ev, "transfer.progress", |e| {
+        e.topic == "transfer.progress" && e.data["id"] == "t-orphan"
+    })
+    .await;
+    assert_eq!(e.data["state"], "failed");
+
+    let open = ask(&a, |reply| Cmd::Transfers {
+        include_finished: false,
+        limit: 500,
+        reply,
+    })
+    .await
+    .unwrap();
+    assert!(open.as_array().unwrap().is_empty(), "{open}");
+
+    // A second cancel says it has already ended; an unknown id is not found.
+    for id in ["t-orphan", "t-none"] {
+        assert!(ask(&a, |reply| Cmd::CancelTransfer {
+            id: id.into(),
+            reply,
+        })
+        .await
+        .is_err());
+    }
+}
