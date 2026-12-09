@@ -30,6 +30,7 @@ mod radio;
 mod ratflectors;
 mod receipts;
 mod recovery;
+mod relay;
 mod repeater;
 use crate::capture::Tap;
 pub use diag::DiagCmd;
@@ -445,6 +446,8 @@ struct Engine {
     app_rfls: Vec<ratflectors::AppRatflector>,
     /// End-to-end receipts for messages and files (ADR-0012).
     delivery: delivery::Delivery,
+    /// Store-and-forward relaying of messages (design note 13).
+    relay: relay::Relay,
 }
 
 impl Engine {
@@ -712,6 +715,7 @@ impl Engine {
                 let _ = self
                     .store
                     .station_heard(&callsign, &port, path_kind, unix_ms());
+                self.relay_heard();
                 self.publish(
                     "station.heard",
                     json!({ "callsign": callsign, "portId": port, "pathKind": path_kind }),
@@ -1120,6 +1124,7 @@ impl Engine {
         self.route_tick().await;
         self.receipts_tick().await;
         self.delivery_tick();
+        self.relay_tick().await;
         self.access_check_tick();
         self.gps_beacon_tick().await;
         let effs = self.xfers.poll(self.now());
@@ -1751,8 +1756,10 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         recovery: None,
         app_rfls: Vec::new(),
         delivery: delivery::Delivery::new(cfg.receipt_wait_s, known_aether),
+        relay: relay::Relay::default(),
     };
     engine.open_app_ratflectors();
+    engine.load_relay_settings();
     for (port, note) in start_notes {
         engine.log("info", Some(&port), &note);
     }

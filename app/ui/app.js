@@ -191,6 +191,7 @@ const S = {
   folder: 'inbox',
   msgSel: null,
   composing: false,
+  relayOpen: false,
   unreadChat: 0,
   unreadMsg: 0,
   lastError: '',
@@ -1408,11 +1409,13 @@ async function renderMessages(main) {
     h('div', { class: 'folders' }, ...['inbox', 'outbox', 'sent', 'drafts'].map((f) =>
       h('a', { href: '#messages', 'aria-current': S.folder === f ? 'true' : null, onclick: async (e) => { e.preventDefault(); S.folder = f; S.msgSel = null; S.composing = false; await loadMessages(); render(); } },
         f[0].toUpperCase() + f.slice(1))),
-    h('button', { class: 'btn', style: 'margin-left:auto', onclick: () => { S.composing = true; S.msgSel = null; render(); } }, 'New ICS-213')),
+    h('button', { class: 'btn', style: 'margin-left:auto', 'aria-pressed': S.relayOpen ? 'true' : 'false', onclick: () => { S.relayOpen = !S.relayOpen; S.composing = false; S.msgSel = null; render(); } }, 'Relay'),
+    h('button', { class: 'btn', onclick: () => { S.composing = true; S.relayOpen = false; S.msgSel = null; render(); } }, 'New ICS-213')),
     h('ul', { class: 'items', role: 'listbox', 'aria-label': `${S.folder} messages` }, ...(S.messages.length ? S.messages.map((m) =>
-      h('li', { role: 'option', tabindex: 0, 'aria-selected': S.msgSel === m.id ? 'true' : 'false', onclick: () => { S.msgSel = m.id; S.composing = false; render(); },
-        onkeydown: (e) => { if (e.key === 'Enter') { S.msgSel = m.id; S.composing = false; render(); } } },
-        h('div', { class: 'r1' }, h('span', { class: 'call' }, S.folder === 'inbox' ? m.src : m.dst || '(no destination)'), h('span', { class: 'faint' }, hms(m.updatedAt))),
+      h('li', { role: 'option', tabindex: 0, 'aria-selected': S.msgSel === m.id ? 'true' : 'false', onclick: () => { S.msgSel = m.id; S.composing = false; S.relayOpen = false; render(); },
+        onkeydown: (e) => { if (e.key === 'Enter') { S.msgSel = m.id; S.composing = false; S.relayOpen = false; render(); } } },
+        h('div', { class: 'r1' }, h('span', { class: 'call' }, S.folder === 'inbox' ? m.src : m.dst ? dstWords(m.dst) : '(no destination)'), h('span', { class: 'faint' }, hms(m.updatedAt))),
+        S.folder !== 'inbox' && m.src && m.src !== S.me ? h('div', { class: 'r2 faint' }, `Relaying for ${m.src}`) : null,
         h('div', { class: 'r2' }, m.subject || '(no subject)'),
         h('div', { class: 'r3' }, stBadge(m.state)))) : [h('li', { class: 'faint' }, 'No messages here')])));
   const doc = h('section', { class: 'doc', 'aria-label': 'Message' });
@@ -1420,6 +1423,11 @@ async function renderMessages(main) {
   main.replaceChildren(h('div', { class: `msgview${S.composing ? ' composing' : ''}` }, list, h('div', { class: 'msgbody' }, doc, delivery), splitter('msgList'), splitter('msgSide')));
   if (S.composing) {
     doc.replaceChildren(composeForm());
+    return;
+  }
+  if (S.relayOpen) {
+    doc.replaceChildren(h('p', { class: 'faint' }, 'Loading relay settings…'));
+    relayForm().then((f) => doc.replaceChildren(f), (e) => doc.replaceChildren(h('p', { class: 'error-text' }, e.message)));
     return;
   }
   if (!S.msgSel) {
@@ -1432,8 +1440,12 @@ async function renderMessages(main) {
     const box = (label, value, span, extra) => h('div', { class: `box ${span}${extra ? ' ' + extra : ''}` }, h('span', { class: 'k' }, label), h('span', { class: 'v' }, value || ''));
     doc.replaceChildren(
       h('div', { class: 'doc-head' }, h('h1', {}, m.subject || '(no subject)'),
-        h('div', { class: 'doc-actions' }, ['draft', 'failed'].includes(m.state) ? h('button', { class: 'btn primary', onclick: () => sendMessage(m.id) }, m.state === 'failed' ? 'Retry' : 'Send') : null)),
+        h('div', { class: 'doc-actions' },
+          ['draft', 'failed'].includes(m.state) ? h('button', { class: 'btn primary', onclick: () => sendMessage(m.id) }, m.state === 'failed' ? 'Retry' : 'Send') : null,
+          ['queued', 'sending'].includes(m.state) ? h('button', { class: 'btn', onclick: () => cancelMessage(m.id) }, 'Cancel') : null)),
       h('p', { class: 'mid' }, `Message id ${m.mid}`),
+      m.dst && m.dst.includes(';') ? h('p', { class: 'mid' }, `Route: ${m.src || S.me}, ${m.dst.split(';').join(', ')}`) : null,
+      m.src && m.src !== S.me && m.folder !== 'inbox' ? h('p', { class: 'mid' }, `Relaying for ${m.src}. Its receipt goes back to the station this message came from.`) : null,
       h('div', { class: 'ics' },
         h('div', { class: 'ics-title' }, h('b', {}, 'ICS-213 General Message'), h('span', { class: 'faint' }, m.formId || '')),
         h('div', { class: 'ics-grid' },
@@ -1455,6 +1467,59 @@ async function renderMessages(main) {
   } catch (e) {
     doc.replaceChildren(h('p', { class: 'error-text' }, e.message));
   }
+}
+
+async function cancelMessage(id) {
+  if (!confirm('Cancel this message? It is not sent, and it moves to Failed.')) return;
+  try {
+    await Engine.call('messages.cancel', { id });
+    await loadMessages();
+  } catch (e) {
+    alert(e.message);
+  }
+  render();
+}
+
+// "W4DOC;W4DRS" -> "W4DRS via W4DOC"
+function dstWords(dst) {
+  const r = String(dst).split(';').map((x) => x.trim()).filter(Boolean);
+  return r.length > 1 ? `${r[r.length - 1]} via ${r.slice(0, -1).join(', ')}` : r[0] || '';
+}
+
+async function relayForm() {
+  const R = await Engine.call('messages.relaySettings');
+  const err = h('p', { class: 'error-text', role: 'alert' });
+  const ok = h('p', { class: 'muted', role: 'status' });
+  const num = (name, label, value, min, max, hint) => h('label', { class: 'c2' }, label,
+    h('input', { class: 'field', type: 'number', name, value, min, max, required: true }), h('span', { class: 'faint' }, hint));
+  const form = h('form', {
+    class: 'compose-form', 'aria-label': 'Relay settings',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      err.textContent = ok.textContent = '';
+      try {
+        await Engine.call('messages.setRelay', {
+          enabled: fd.get('enabled') === 'on',
+          maxRfBytes: Number(fd.get('maxRfBytes')),
+          perHourRf: Number(fd.get('perHourRf')),
+          holdHours: Number(fd.get('holdHours')),
+        });
+        ok.textContent = 'Saved.';
+      } catch (ex) {
+        err.textContent = ex.message;
+      }
+    },
+  },
+    h('label', { class: 'c6 check' }, h('input', { type: 'checkbox', name: 'enabled', checked: R.enabled }), ' Relay messages for other stations'),
+    h('p', { class: 'c6 muted' }, 'When this is on, an ICS-213 routed through this station (for example W4DOC;W4DRS, sent to W4DOC) waits in the Outbox until its next station is heard, then goes on. With it off, such a message stays in the Inbox.'),
+    num('maxRfBytes', 'Largest message on a radio port (bytes)', R.maxRfBytes, 512, 262144, 'Larger messages are relayed only over a ratflector.'),
+    num('perHourRf', 'Messages per hour on radio ports', R.perHourRf, 1, 120, `${R.sentRfLastHour} sent in the last hour.`),
+    num('holdHours', 'Hold for (hours)', R.holdHours, 1, 168, 'After this, a message still waiting is marked Expired.'),
+    h('p', { class: 'c6 muted' }, `${R.held} ${R.held === 1 ? 'message is' : 'messages are'} waiting for the next station to be heard.`),
+    h('div', { class: 'c6' }, err, ok, h('button', { class: 'btn primary', type: 'submit' }, 'Save'), ' ',
+      h('button', { class: 'btn quiet', type: 'button', onclick: () => { S.relayOpen = false; render(); } }, 'Close')));
+  return h('div', {}, h('div', { class: 'doc-head' }, h('h1', {}, 'Relay')), form);
 }
 
 async function sendMessage(id) {
@@ -1481,8 +1546,9 @@ function composeForm() {
       const fd = new FormData(form);
       const fields = {};
       for (const k of ['incident', 'recip', 'to_pos', 'sender', 'from_pos', 'subject', 'message']) fields[k] = fd.get(k) || '';
+      const relays = String(fd.get('relay') || '').split(/[\s,;]+/).filter(Boolean);
       try {
-        const m = await Engine.call('messages.createDraft', { formId: 'ICS213_US_OS', fields, dst: fd.get('dst') });
+        const m = await Engine.call('messages.createDraft', { formId: 'ICS213_US_OS', fields, dst: [...relays, fd.get('dst')].join(';') });
         await Engine.call('messages.send', { id: m.id, portId: fd.get('port') || undefined });
         S.composing = false;
         S.folder = 'outbox';
@@ -1496,6 +1562,7 @@ function composeForm() {
   },
     h('label', { class: 'c2' }, 'Send to station (callsign)', h('input', { class: 'field', name: 'dst', required: true, autocomplete: 'off' })),
     h('label', { class: 'c2' }, 'Send via', via),
+    h('label', { class: 'c2' }, 'Relay through (optional)', h('input', { class: 'field', name: 'relay', autocomplete: 'off', placeholder: 'Up to two call signs' })),
     field('incident', 'Incident', 'c2'),
     field('recip', 'To', 'c3'), field('to_pos', 'Position', 'c3'),
     field('sender', 'From', 'c3'), field('from_pos', 'Position', 'c3'),

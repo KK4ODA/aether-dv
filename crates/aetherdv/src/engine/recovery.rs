@@ -114,6 +114,20 @@ impl Engine {
             }
         }
         for (id, port) in r.messages {
+            // A message held for relaying waits for its next try; relay_tick
+            // sends it when the next station is heard.
+            if let Ok(Some(m)) = self.store.message(&id) {
+                if self.is_relayed(&m) {
+                    self.message_state(
+                        &id,
+                        "queued",
+                        None,
+                        Some("the engine stopped while relaying it; it is tried again when the next station is heard"),
+                        None,
+                    );
+                    continue;
+                }
+            }
             self.message_state(
                 &id,
                 "failed",

@@ -1,6 +1,6 @@
 # 13 — Resilient servers and store-and-forward relays: design note
 
-Date: 2026-10-30 · Status: **proposal for a later decision; nothing implemented**
+Date: 2026-10-30 · Status: **relays: first slice built (§2.4), Simulated; cluster: proposal, nothing implemented**
 
 Evidence tags as in `03`. Builds on:
 - `04` (ratflector analysis: flooding hub, link loops, duplicate suppression, RF↔internet bridging)
@@ -116,6 +116,17 @@ That's a store-and-forward mesh. Its limits:
   - can't act as relays in this scheme;
   - their own `routes.txt` routing keeps working alongside.
 
+### 2.4 First slice, as built (2026-12)
+
+The first slice uses the D-RATS source route instead of learned routes. The operator who writes the message chooses the relays.
+
+- **Route.** The message `dst` is `RELAY;STATION` or `R1;R2;STATION`, at most three stations (`relay::MAX_ROUTE`). Each station appends its call to the path hops on receipt, and the next hop is D-RATS `gratuitous_next_hop` (`relay::next_hop`). A D-RATS station with "Automatically forward messages" on (its default, `config_defaults.py:185`) forwards such a message too, so D-RATS stations can be relays, which §2.2 ruled out. Read from source only; not tested against D-RATS.
+- **At the relay.** With relaying on (off by default), a message for another station is stored in the Outbox as **Queued**, reason "relaying for SRC". It goes when its next station is heard on any port within the last hour, on that port. Refused: a route that passes this station twice, more than four hops, relaying off. A refused message stays in the Inbox and the reason is logged.
+- **RF protection.** Two operator limits apply on radio ports only: the largest message (default 8192 bytes) and messages per hour (default 10). A message held longer than **Hold for (hours)** (default 24) becomes **Expired**. Not built: precedence order, the air-time budget, and voice yield.
+- **Receipts.** The ADR-0012 receipt from the addressee goes to the station the relay received the message from, hop by hop, and each relay marks its copy **Delivered**. A delivery query from the origin is answered by a relay that holds a receipt.
+- **Not built:** reachability sharing (R6), static routes, automatic route choice, and the call-sign authentication §2.3 asks for before internet traffic goes onto RF. Ratflector logins are not authenticated, so a relay operator who bridges a public ratflector to RF must watch what is relayed. The per-hour limit bounds the damage.
+- **Tests:** `crates/aetherdv/tests/relay.rs` (two aether-rfd servers; a held message goes on when the addressee is heard; the receipt reaches the origin through the relay; relaying off keeps the message in the Inbox) and unit tests in `engine/relay.rs`. Validation level: Simulated.
+
 ### 2.3 Safety and policy
 
 - **Operators stay in charge.** Relaying is off by default; what and how much is the relay operator's setting; every relayed message is visible and cancellable at the relay.
@@ -130,9 +141,9 @@ That's a store-and-forward mesh. Its limits:
 | R2 | Instance-to-instance links, forwarding rule, cross-link duplicate suppression, cluster key | `04` §5 rules | Simulation: 3 instances, clients on each, loops and partitions |
 | R3 | Cluster presence; unicast delivery across instances | R2, `12` F3 | Mixed D-RATS and Aether DV clients |
 | R4 | Container image, health endpoint, sample cluster configuration, monitoring notes | R2 | Deploy two cloud instances plus a Pi |
-| R5 | Store-and-forward core: message ids, relay setting, outbox "waiting for a route", hop limit, path list | ALP receipts (ADR-0004) | Simulation with RF and internet ports |
+| R5 | Store-and-forward core: message ids, relay setting, outbox "waiting for a route", hop limit, path list | ALP receipts (ADR-0004) | Simulation with RF and internet ports (**built as §2.4, source routes only; Simulated over ratflectors**) |
 | R6 | Reachability sharing over the internet; route choice; static routes | R5, R3 | Simulation: internet loss at one site; messages rerouted via relay |
-| R7 | RF protection on relays: precedence, size limits, air-time budget; UI for "Relaying" and routes on messages | R5 | Simulation plus an on-air drill with a trustee |
+| R7 | RF protection on relays: precedence, size limits, air-time budget; UI for "Relaying" and routes on messages | R5 | Simulation plus an on-air drill with a trustee (**size and hourly limits and the UI built; precedence and air-time budget not**) |
 
 ## 4. Validation register
 
@@ -143,6 +154,7 @@ That's a store-and-forward mesh. Its limits:
 | RS-3 | Relay throughput limits on a shared repeater during a simulated outage backlog |
 | RS-4 | How long heard entries stay useful for routing on RF (fixed stations vs mobiles) |
 | RS-5 | D-RATS behaviour when receiving relayed forms (last hop), and interplay with its own `routes.txt` |
+| RS-6 | A D-RATS station as the middle hop of an Aether DV source route (forwarding on), and an Aether DV relay for a D-RATS origin |
 
 ## 5. Decisions for later
 

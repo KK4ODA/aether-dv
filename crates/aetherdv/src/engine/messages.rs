@@ -47,6 +47,10 @@ pub enum MsgCmd {
     Cancel {
         id: String,
     },
+    /// `messages.relaySettings`: relaying for other stations.
+    RelayGet,
+    /// `messages.setRelay`: change relay settings.
+    RelaySet(Value),
 }
 
 pub(super) fn summary_json(m: &MessageRow) -> Value {
@@ -73,7 +77,7 @@ fn message_json(m: &MessageRow) -> Value {
     v
 }
 
-fn event_json(e: &MessageEvent) -> Value {
+pub(super) fn event_json(e: &MessageEvent) -> Value {
     json!({
         "at": e.at, "state": e.state, "hop": e.hop, "portId": e.port_id, "pathKind": e.path_kind,
         "evidence": e.evidence,
@@ -177,6 +181,8 @@ impl Engine {
             } => self.create_draft(&form_id, &fields, dst),
             MsgCmd::UpdateDraft { id, fields, dst } => self.update_draft(&id, fields, dst),
             MsgCmd::Send { id, port } => self.send_message(&id, port).await,
+            MsgCmd::RelayGet => Ok(self.relay_settings_json()),
+            MsgCmd::RelaySet(v) => self.relay_set(&v),
             MsgCmd::Cancel { id } => {
                 let m = self
                     .store
@@ -211,24 +217,54 @@ impl Engine {
         }
     }
 
+    /// One station's call sign, or a route through relays to it:
+    /// `RELAY;STATION` (D-RATS source-route form), at most
+    /// [`super::relay::MAX_ROUTE`] stations, ours not among them.
     fn check_dst(&self, dst: &str) -> Result<String, ApiError> {
-        let dst = dst.trim().to_ascii_uppercase();
-        if dst == self.station.callsign {
-            return Err(ApiError::new(E_SELF, "self-addressed messages are refused"));
+        let route = super::relay::route(dst);
+        if route.is_empty() {
+            return Err(ApiError::new(E_INVALID, "the message has no destination"));
         }
-        if dst.len() < 3
-            || dst.len() > 8
-            || dst == aether_ddt2::session::CQCQCQ
-            || !dst
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '/')
-        {
+        if route.len() > super::relay::MAX_ROUTE {
             return Err(ApiError::new(
                 E_INVALID,
-                "destination must be one station's callsign (multi-hop routes are not supported yet)",
+                format!(
+                    "a route can name at most {} stations, the addressee included",
+                    super::relay::MAX_ROUTE
+                ),
             ));
         }
-        Ok(dst)
+        for (i, call) in route.iter().enumerate() {
+            if *call == self.station.callsign {
+                return Err(ApiError::new(
+                    E_SELF,
+                    if i + 1 == route.len() {
+                        "self-addressed messages are refused"
+                    } else {
+                        "this station cannot relay its own message"
+                    },
+                ));
+            }
+            if call.len() < 3
+                || call.len() > 8
+                || call == aether_ddt2::session::CQCQCQ
+                || !call
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '/')
+            {
+                return Err(ApiError::new(
+                    E_INVALID,
+                    format!("{call} is not a station's call sign"),
+                ));
+            }
+            if route[..i].contains(call) {
+                return Err(ApiError::new(
+                    E_INVALID,
+                    format!("{call} is named twice in the route"),
+                ));
+            }
+        }
+        Ok(route.join(";"))
     }
 
     fn create_draft(
@@ -354,10 +390,24 @@ impl Engine {
                 ),
             ));
         }
+        if self.is_relayed(&m) {
+            // A relayed message goes back to the relay queue, which picks
+            // the port where its next station was heard.
+            let why = "queued again by the operator; it goes when its next station is heard";
+            self.relay_requeue(&m.id, why);
+            return self
+                .store
+                .message(id)
+                .map_err(internal)?
+                .map(|m| summary_json(&m))
+                .ok_or_else(|| ApiError::new(E_NOT_FOUND, "message vanished"));
+        }
         if m.dst.is_empty() {
             return Err(ApiError::new(E_INVALID, "the message has no destination"));
         }
-        let dst = self.check_dst(&m.dst)?;
+        let route = self.check_dst(&m.dst)?;
+        // The first station on the route: the addressee, or a relay.
+        let dst = super::relay::route(&route).remove(0);
         let port = match port {
             Some(p) => p,
             None => self
@@ -499,6 +549,7 @@ impl Engine {
                     self.delivery_awaits(&s.port, &s.peer, super::delivery::Object::Message(m.mid));
                 }
             }
+            "failed" | "cancelled" if self.relay_transfer_failed(id, s.reason.as_deref()) => {}
             "failed" | "cancelled" => self.message_state(
                 id,
                 "failed",
@@ -598,12 +649,14 @@ impl Engine {
             s if s == "Unknown" => me.clone(),
             s => s,
         };
-        if !dst.eq_ignore_ascii_case(&me) {
-            self.log(
-                "warn",
-                Some(port),
-                &format!("message {mid} is addressed to {dst}; forwarding is not supported yet, kept in the inbox"),
-            );
+        let for_me = super::relay::final_dst(&dst).eq_ignore_ascii_case(&me);
+        if !for_me {
+            // Our call is already in the hops: the form as stored here.
+            let mut here = form.clone();
+            here.path.hops.push(me.clone());
+            if self.relay_accept(port, peer, &here, &xml, &mid) {
+                return;
+            }
         }
         let path_kind = self
             .ports
@@ -649,7 +702,7 @@ impl Engine {
                     "message.state",
                     json!({ "message": summary_json(&m), "event": event_json(&ev) }),
                 );
-                if m.dst.eq_ignore_ascii_case(&me) && self.owes_receipt(port, peer, asked, false) {
+                if for_me && self.owes_receipt(port, peer, asked, false) {
                     let r = super::delivery::Receipt {
                         obj: super::delivery::Object::Message(m.mid.clone()),
                         by: me,

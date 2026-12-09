@@ -137,17 +137,18 @@ The app sends files up to 4 MB. At DV slow data rates a large file takes hours, 
 
 Messages holds ICS-213 general messages, in the format D-RATS uses for forms.
 
-The folders are Inbox, Outbox, Sent, and Drafts. Each row shows the station, the time, the subject, and the state. Select a row, or press Enter on it, to read the message.
+The folders are Inbox, Outbox, Sent, and Drafts. Each row shows the station, the time, the subject, and the state. A message sent through a relay shows its addressee and relays, for example `W4DRS via W4DOC`. Select a row, or press Enter on it, to read the message.
 
 ### Writing a message
 
 1. Click **New ICS-213**.
 2. Enter **Send to station (callsign)**.
 3. Leave **Send via** on **Where the station was last heard**, or choose a port.
-4. Fill in the ICS-213 boxes: Incident, To, Position, From, Position, Subject, and Message.
-5. Click **Send**, or **Cancel** to stop.
+4. To reach a station you cannot hear, enter one or two relay stations in **Relay through (optional)**, separated by spaces. See Relays below.
+5. Fill in the ICS-213 boxes: Incident, To, Position, From, Position, Subject, and Message.
+6. Click **Send**, or **Cancel** to stop.
 
-A draft has **Send**. A failed message has **Retry**.
+A draft has **Send**. A failed message has **Retry**. A message that is **Queued** or **Sending** has **Cancel**, which stops it and marks it **Failed**.
 
 ### Delivery
 
@@ -156,6 +157,29 @@ The **Delivery** panel shows the message's state and a timeline of what happened
 **Handed off** means the receiving station acknowledged every block. An Aether DV station that stores a message addressed to it then sends a receipt, and the message becomes **Delivered**. The timeline names the station that stored it and the time. D-RATS sends no receipt, so a message to a D-RATS station stops at **Handed off**. Aether DV never shows **Delivered** without a receipt.
 
 A receipt is one short transmission. If none arrives within twice the receipt wait (90 seconds by default), the app asks the station again, up to three times, with the wait doubling each time. It asks only a station known to run Aether DV. A message that gets no answer stays **Handed off**. The asking stops when the engine restarts, but a receipt that arrives later still counts.
+
+### Relays
+
+A relay is a station that holds a message for a station out of reach and sends it on when it hears that station. Use one when the addressee cannot hear you but can hear a third station, such as a well-placed EOC or a hilltop station.
+
+To send through a relay, enter its call sign in **Relay through (optional)**. Aether DV sends the message to the first relay. Each relay sends it to the next station on the route, and the last one sends it to the addressee. A route has at most three stations, counting the addressee. The message detail shows the whole route under **Route**.
+
+When the addressee stores the message, its receipt travels back along the same stations, and the message becomes **Delivered** at your station. Until then it shows **Handed off**, which here means the first relay has it.
+
+To relay for others, click **Relay** above the message list:
+
+| Setting | What it does | Default |
+|---|---|---|
+| **Relay messages for other stations** | Turns relaying on. With it off, a message routed through this station stays in its Inbox. | Off |
+| **Largest message on a radio port (bytes)** | Larger messages are relayed only over a ratflector. | 8192 |
+| **Messages per hour on radio ports** | A limit on relayed messages sent on radio ports, to keep the channel free. | 10 |
+| **Hold for (hours)** | A message that waits longer is marked **Expired**. | 24 |
+
+Click **Save** to apply. The panel shows how many messages are waiting.
+
+A message being relayed sits in the relay station's Outbox, marked **Relaying for** and the call sign of the station that wrote it. It stays **Queued** until its next station is heard on any port within the last hour, then goes on that port. The relay operator can **Cancel** it. A relay refuses a message that has already passed through it or has passed through four stations.
+
+The route uses the same form as D-RATS, `RELAY;STATION`. A D-RATS station forwards a message routed through it when its "Automatically forward messages" setting is on, which is the D-RATS default. Aether DV relays a message from a D-RATS station in the same way. D-RATS sends no receipt, so a message that reaches or passes a D-RATS station stays **Handed off**.
 
 ## Transfers
 

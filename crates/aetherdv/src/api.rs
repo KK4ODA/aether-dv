@@ -115,6 +115,8 @@ fn msg_cmd(method: &str, params: &Value) -> Result<MsgCmd, ApiError> {
         "messages.cancel" => MsgCmd::Cancel {
             id: s(params, "id")?,
         },
+        "messages.relaySettings" => MsgCmd::RelayGet,
+        "messages.setRelay" => MsgCmd::RelaySet(params.clone()),
         _ => {
             return Err(ApiError::new(
                 E_METHOD,
