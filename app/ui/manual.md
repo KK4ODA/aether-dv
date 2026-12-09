@@ -349,6 +349,7 @@ The **Ports** box lists the ports in order. **Edit** opens a port's form, **Up**
 | **Ratflector** | A D-RATS server on the internet: **Host**, **Port**, **Password**, and **Disabled** |
 | **Packet modem** | An FM radio through a sound modem or TNC, in KISS or AGWPE: see Packet modems below |
 | **HF or FM modem** | A data modem that connects to one station at a time: see HF and FM modems below |
+| **MT63 text** | Chat and ICS-213 messages as MT63 text, read by stations that use flmsg: see MT63 text below |
 
 Position and GPS are set under **My position**. The profile's own position settings are kept as written.
 
@@ -385,6 +386,23 @@ An HF or FM modem port carries Aether DV traffic through a data modem: Aether HF
 - **Answer calls** lets other stations call this one. Clear it to call out only.
 - **Aether HF** uses Aether HF's VARA-compatible port. To use Aether HF's own interface, with its broadcasts, run RadioPost's `radiopost-aether` adapter and choose **An RPMI adapter already running**.
 - The modem corrects errors and resends, so frames go plain. Receipts for messages and files work as on any other port.
+
+### MT63 text
+
+An MT63 text port sends chat lines and ICS-213 messages as text in MT63, the mode many ARES and RACES groups use with flmsg on FM voice channels. Aether DV writes and reads flmsg's message format itself, so a station running flmsg reads a message from Aether DV, and Aether DV puts one from flmsg in its Inbox. No flmsg is needed on this computer.
+
+The modem is fldigi, or a modem that carries broadcasts through RPMI:
+
+1. In fldigi, leave XML-RPC on (port 7362 by default). Do not run flmsg against the same fldigi: both read the received text and each loses what the other takes.
+2. Add a port of kind **MT63 text** and choose the **Mode**. MT63-2000 long interleave is the usual choice on FM; MT63-1000 short is common on HF.
+3. Send a message with **Send via** set to this port. The other station must use the same mode.
+
+- A chat line goes as `CQ DE KK4ODA: text`, or with the station's call sign in place of CQ. Received text appears in the port's chat tab, under the sending station when the line has that form.
+- An ICS-213 goes in flmsg's format. MT63 acknowledges nothing, so the message ends **Unconfirmed** in Sent. Ask the other station to confirm by voice or by chat.
+- MT63 carries plain characters only. Curly quotes and dashes are sent as plain ones, and other characters as `?`; the log says when that happened.
+- Received flmsg messages are checked against their checksum. A damaged one is reported in the log and not stored. Forms other than ICS-213 are saved as files in the received forms folder.
+- Files do not go over this port.
+- Before sending, the port waits up to a minute while fldigi hears a signal above its squelch level.
 
 Ratflectors added, changed, disabled or removed under **Ratflectors** are written to the running profile at once. Close the profile and open it again to see them in **Station**. Ratflectors that earlier versions kept apart from the file are moved into the profile at the first start.
 

@@ -33,6 +33,7 @@ mod receipts;
 mod recovery;
 mod relay;
 mod repeater;
+mod text;
 use crate::capture::Tap;
 pub use diag::DiagCmd;
 pub use log::{Ics309, LogCmd, LogQuery, LOG_ROW_LIMIT};
@@ -624,6 +625,30 @@ impl Engine {
                 result,
             } => self.on_radio_mode(&port, action, result),
             PortEvt::Sched { port, report } => self.on_sched(port, report).await,
+            PortEvt::TextSent { port, id, result } => self.on_text_sent(&port, &id, result),
+            PortEvt::TextIn {
+                port,
+                from,
+                to,
+                body,
+            } => {
+                if let Some(f) = &from {
+                    self.apply(Effect::Heard {
+                        port: port.clone(),
+                        callsign: f.clone(),
+                    })
+                    .await;
+                }
+                self.apply(Effect::Chat {
+                    port,
+                    src: from.unwrap_or_else(|| "?".into()),
+                    dst: to.unwrap_or_else(|| aether_ddt2::session::CQCQCQ.into()),
+                    kind: "text",
+                    body,
+                })
+                .await;
+            }
+            PortEvt::FlmsgIn { port, wrap } => self.on_flmsg(&port, wrap),
             PortEvt::RouteCheck { port } => self.on_route_check(&port).await,
             PortEvt::Burst { port, air_ms, .. } => {
                 // Transfer timers wait until the radio has taken the whole
@@ -1348,6 +1373,12 @@ impl Engine {
         message_id: Option<String>,
     ) -> Result<Value, ApiError> {
         let peer = self.check_peer(port, peer)?;
+        if self.is_text_port(port) {
+            return Err(ApiError::new(
+                E_INVALID,
+                "a text port carries chat lines and ICS-213 messages only, not files",
+            ));
+        }
         let cfg = self.port_arq_config(port);
         let now = self.now();
         let (key, effs) = self
@@ -1556,6 +1587,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
             PortConfig::Ratflector { .. } => ("ratflector", "internet", "ratflector", None),
             PortConfig::Packet { .. } => ("packet", "rf_packet", "radio_packet", None),
             PortConfig::Rpmi { .. } => ("rpmi", "rf_link", "modem_rpmi", None),
+            PortConfig::Text { .. } => ("text", "rf_text", "modem_text", None),
             PortConfig::Serial { mode, profile, .. } => (
                 "serial",
                 if mode == "fast" { "rf_fast" } else { "rf_slow" },
@@ -1714,6 +1746,23 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 };
                 tokio::spawn(run_rpmi(params, rx, evt_tx.clone()));
             }
+            PortConfig::Text {
+                name,
+                modem,
+                address,
+                mode,
+            } => {
+                use crate::ports::text::{run_text, TextModem, TextParams};
+                let params = TextParams {
+                    tap: tap.clone(),
+                    name,
+                    callsign: cfg.callsign.clone(),
+                    modem: TextModem::from_config(&modem, address.as_deref(), &mode)
+                        .expect("checked when the configuration was read"),
+                    app: format!("Aether DV {}", crate::station::VERSION),
+                };
+                tokio::spawn(run_text(params, rx, evt_tx.clone()));
+            }
         }
         let link_mode = match pc {
             PortConfig::Serial { link, .. } | PortConfig::Packet { link, .. } => {
@@ -1826,6 +1875,9 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 "profile": profile, "mode": mode, "flow": flow, "link": link, "chatSends": chat_sends,
                 "route": route.as_ref().map(|r| json!({ "via": r.via, "repeater": r.repeater, "scope": r.scope, "recheckMin": r.recheck_min, "inferVoice": r.infer_voice, "answerBroadcast": r.answer_broadcast })),
                 "civ": civ.as_ref().map(|c| json!({ "path": c.path, "baud": c.baud, "addr": c.addr, "allowSet": c.allow_set })),
+            }),
+            PortConfig::Text { name, modem, address, mode } => json!({
+                "kind": "text", "name": name, "modem": modem, "address": address, "mode": mode,
             }),
             PortConfig::Rpmi { name, modem, address, bandwidth, idle_s, listen } => json!({
                 "kind": "rpmi", "name": name, "modem": modem, "address": address,

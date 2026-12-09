@@ -137,21 +137,21 @@ fn start_bridge(m: &Modem, tap: &Tap) -> Result<String, String> {
 }
 
 /// One host connection to the adapter: lines out, events in.
-struct Conn {
+pub(super) struct Conn {
     write: OwnedWriteHalf,
     lines: tokio::io::Lines<BufReader<OwnedReadHalf>>,
-    host: Host,
+    pub(super) host: Host,
 }
 
 impl Conn {
-    async fn send(&mut self, m: &Message) -> std::io::Result<()> {
+    pub(super) async fn send(&mut self, m: &Message) -> std::io::Result<()> {
         let mut line = line_of(m);
         line.push('\n');
         self.write.write_all(line.as_bytes()).await
     }
 
     /// The next event, or `Err` once the adapter has gone.
-    async fn next(&mut self) -> Result<RpmiEvent, String> {
+    pub(super) async fn next(&mut self) -> Result<RpmiEvent, String> {
         loop {
             let line = self
                 .lines
@@ -204,7 +204,7 @@ fn refused(ev: &RpmiEvent) -> Option<String> {
 
 /// Connect, say hello, give the call sign and turn answering on. Returns
 /// the connection and whether the modem carries broadcasts.
-async fn open(
+pub(super) async fn open(
     addr: &str,
     p: &RpmiParams,
     kept: &mut Vec<RpmiEvent>,

@@ -517,6 +517,18 @@ pub enum PortConfig {
         #[serde(default)]
         route: Option<RouteConfig>,
     },
+    /// Text in MT63 through fldigi or an RPMI modem (design note 14 §4).
+    Text {
+        name: String,
+        /// fldigi (default) or rpmi.
+        #[serde(default = "default_fldigi")]
+        modem: String,
+        /// fldigi's XML-RPC address, or the RPMI adapter's.
+        address: Option<String>,
+        /// fldigi's mode name: MT63-2KL (default), MT63-1KS…
+        #[serde(default = "default_mt63")]
+        mode: String,
+    },
     /// An HF or FM data modem through RPMI (design note 14 §3).
     Rpmi {
         name: String,
@@ -567,6 +579,12 @@ pub enum PortConfig {
     },
 }
 
+fn default_fldigi() -> String {
+    "fldigi".into()
+}
+fn default_mt63() -> String {
+    "MT63-2KL".into()
+}
 fn default_idle_s() -> u64 {
     60
 }
@@ -650,7 +668,8 @@ impl PortConfig {
             PortConfig::Ratflector { name, .. }
             | PortConfig::Serial { name, .. }
             | PortConfig::Packet { name, .. }
-            | PortConfig::Rpmi { name, .. } => name,
+            | PortConfig::Rpmi { name, .. }
+            | PortConfig::Text { name, .. } => name,
         }
     }
 }
@@ -703,6 +722,16 @@ impl Config {
         for p in &c.ports {
             if let PortConfig::Packet { .. } = p {
                 p.check_packet(&c.callsign).map_err(ConfigError::Invalid)?;
+            }
+            if let PortConfig::Text {
+                name,
+                modem,
+                address,
+                mode,
+            } = p
+            {
+                crate::ports::text::TextModem::from_config(modem, address.as_deref(), mode)
+                    .map_err(|e| ConfigError::Invalid(format!("port {name}: {e}")))?;
             }
             if let PortConfig::Rpmi {
                 name,

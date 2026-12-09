@@ -147,9 +147,9 @@ mode = "MT63-2KL"        # MT63-2KL | MT63-1KS (fldigi's names)
 ### 4.4 Behaviour
 
 - **Sending.** A chat line goes as `DE <call>: <text>` and a line feed. An ICS-213 goes as flmsg 4.0.24 would send it (`fldigi-flmsg.md` §3), with Aether DV's message id in the file name. Text is limited to line feeds and printable ASCII, because MT63 cannot carry the rest reliably and flmsg's checksum differs between computers for bytes above 0x7F; other characters are replaced and the operator is told. With fldigi: `modem.set_by_name`, `text.add_tx_queu`, `main.tx`, then `main.get_trx_state` until `RX`. The port refuses to start a transmission while `modem.get_quality` is above the squelch level.
-- **Receiving.** `rx.get_data` is read every half second into a buffer capped at 64 KB. A complete, checked `[WRAP:...]` envelope with `<ics213>` becomes a message in the Inbox, from the call sign in its file name or `hdr_fm`; one that fails its checksum is logged and kept as text in the port's chat. Other text appears in the port's chat tab, line by line, as heard text from no station in particular.
-- **No ARQ, no receipts.** MT63 is one-way: a sent message is **Transmitted**, never handed off or delivered. A received one sends nothing back.
-- **One program per fldigi.** fldigi's `rx.get_data` gives each byte to one reader; with flmsg running against the same fldigi, both lose text. The port's state says so when it sees bytes go missing.
+- **Receiving.** `rx.get_data` is read every half second into a buffer capped at 64 KB. A complete, checked `[WRAP:...]` envelope with `<ics213>` becomes a message in the Inbox, from the call sign in `hdr_fm` or its file name, with a message id made from the envelope so a repeat is stored once; one that fails its checksum is logged and not stored; another flmsg form is saved as a file. Other text appears in the port's chat tab, line by line, under the sender when the line reads `TO DE FROM: text`.
+- **No ARQ, no receipts.** MT63 is one-way: a sent message ends **Unconfirmed**, never handed off or delivered. A received one sends nothing back. Files are refused on this port.
+- **One program per fldigi.** fldigi's `rx.get_data` gives each byte to one reader; with flmsg running against the same fldigi, both lose text. The manual says so; the port cannot tell.
 
 ## 5. Plan
 

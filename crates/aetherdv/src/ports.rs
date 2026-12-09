@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 
 pub mod packet;
 pub mod rpmi;
+pub mod text;
 
 /// Commands to a port (from the engine, and from the radio's CI-V session).
 #[derive(Debug)]
@@ -60,6 +61,12 @@ pub enum PortCmd {
     /// Courtesy preset for a new route (the operator chose another
     /// repeater or scope); the `[port.route]` tuning still applies.
     Preset(PathPreset),
+    /// Text for a text port to transmit as it is (an flmsg ICS-213);
+    /// answered with `TextSent` naming `id`. Other ports ignore it.
+    Text {
+        id: String,
+        text: String,
+    },
 }
 
 /// How a radio port puts frames on the air. Received frames are decoded
@@ -293,6 +300,25 @@ pub enum PortEvt {
     /// lets it go.
     RouteCheck {
         port: String,
+    },
+    /// A text port finished transmitting (or gave up on) `PortCmd::Text`.
+    TextSent {
+        port: String,
+        id: String,
+        result: Result<(), String>,
+    },
+    /// A line of text a text port received, with its sender and addressee
+    /// when it reads `TO DE FROM: text`.
+    TextIn {
+        port: String,
+        from: Option<String>,
+        to: Option<String>,
+        body: String,
+    },
+    /// An flmsg envelope a text port received, checked or not.
+    FlmsgIn {
+        port: String,
+        wrap: Result<crate::flmsg::Wrapped, String>,
     },
     /// A burst was handed to the radio (estimated air time follows).
     Burst {
@@ -898,6 +924,7 @@ impl Persist {
             PortCmd::Send { .. }
             | PortCmd::Withdraw { .. }
             | PortCmd::PieceBytes(_)
+            | PortCmd::Text { .. }
             | PortCmd::Link(_) => {}
             PortCmd::Channel { source, busy } => tap.event(
                 "channel",
@@ -918,6 +945,7 @@ impl Persist {
             PortCmd::Send { .. }
             | PortCmd::Withdraw { .. }
             | PortCmd::PieceBytes(_)
+            | PortCmd::Text { .. }
             | PortCmd::Link(_) => false,
             PortCmd::Channel { source, busy } => {
                 if let Some(agg) = self.sense.report(*source, *busy) {

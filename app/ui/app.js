@@ -142,6 +142,7 @@ const MODES = {
   internet: { mode: 'net', label: '⌁ Internet', words: 'internet', rate: 0 },
   rf_packet: { mode: 'slow', label: '◇ Packet', words: 'packet radio', rate: 100 },
   rf_link: { mode: 'fast', label: '◆ Modem', words: 'HF or FM data modem', rate: 0 },
+  rf_text: { mode: 'slow', label: '◇ MT63', words: 'MT63 text', rate: 20 },
 };
 const modeOf = (p) => MODES[p && p.pathKind] || MODES.rf_slow;
 

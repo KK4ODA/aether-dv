@@ -22,6 +22,7 @@ pub mod client;
 pub mod config;
 pub mod engine;
 pub mod favorites;
+pub mod flmsg;
 pub mod gps;
 pub mod inbox;
 pub mod ports;

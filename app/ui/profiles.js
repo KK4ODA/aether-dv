@@ -66,6 +66,18 @@ const PORT_KINDS = {
       { k: 'listen', label: 'Answer calls', type: 'bool', on: true },
     ],
   },
+  text: {
+    label: 'MT63 text',
+    blurb: 'Chat lines and ICS-213 messages as text in MT63, the way ARES groups use flmsg. Stations running flmsg read Aether DV\'s messages and the reverse. Nothing is acknowledged: a message sent this way ends Unconfirmed.',
+    template: { kind: 'text', name: 'MT63', modem: 'fldigi', mode: 'MT63-2KL' },
+    summary: (p) => `${p.modem === 'rpmi' ? 'RPMI broadcasts' : 'fldigi'} at ${p.address || (p.modem === 'rpmi' ? '127.0.0.1:8600' : '127.0.0.1:7362')} · ${p.mode || 'MT63-2KL'}`,
+    fields: [
+      { k: 'name', label: 'Name', type: 'text', req: true },
+      { k: 'modem', label: 'Modem', type: 'select', opt: true, options: [['fldigi', 'fldigi'], ['rpmi', 'An RPMI modem that carries broadcasts']] },
+      { k: 'address', label: 'Modem address', type: 'text', opt: true, ph: '127.0.0.1:7362', hint: 'fldigi\'s XML-RPC port, 127.0.0.1:7362 unless changed. For an RPMI modem, its adapter, 127.0.0.1:8600.' },
+      { k: 'mode', label: 'Mode', type: 'select', opt: true, options: [['MT63-2KL', 'MT63-2000 long (MT63-2KL)'], ['MT63-1KS', 'MT63-1000 short (MT63-1KS)'], ['MT63-2KS', 'MT63-2000 short'], ['MT63-1KL', 'MT63-1000 long'], ['MT63-500S', 'MT63-500 short'], ['MT63-500L', 'MT63-500 long']] },
+    ],
+  },
   ratflector: {
     label: 'Ratflector',
     blurb: 'A D-RATS server on the internet. Every station connected to it hears every other.',
