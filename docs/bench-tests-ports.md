@@ -1,6 +1,6 @@
 # Bench tests: profiles, packet, HF and FM modems, MT63 text
 
-For the first release with **Station** (the version after 0.3.25); until then, a build of the branch `feat/profiles-and-ports`. Six tests. Each feature was tested only in simulation (`crates/aetherdv/tests/packet.rs`, `rpmi.rs`, `text.rs`, `ratflectors.rs`, and `profile.rs`'s unit tests), so these answer what simulation cannot. Do them in any order; PT1 first if you do only one.
+For Aether DV 0.3.26 or later. Six tests. Each feature was tested only in simulation (`crates/aetherdv/tests/packet.rs`, `rpmi.rs`, `text.rs`, `ratflectors.rs`, and `profile.rs`'s unit tests), so these answer what simulation cannot. Do them in any order; PT1 first if you do only one.
 
 | Test | Question | Validation ID (design note 14 §6) |
 |---|---|---|
