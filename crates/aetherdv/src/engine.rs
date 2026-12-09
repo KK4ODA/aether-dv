@@ -26,7 +26,9 @@ mod diag;
 mod messages;
 mod positions;
 mod radio;
+mod ratflectors;
 mod receipts;
+mod recovery;
 mod repeater;
 use crate::capture::Tap;
 pub use diag::DiagCmd;
@@ -150,12 +152,41 @@ pub enum Cmd {
     },
     Transfers {
         include_finished: bool,
+        /// Newest first, at most this many.
+        limit: u32,
         reply: Reply<Value>,
     },
     CancelTransfer {
         id: String,
         reply: Reply<Value>,
     },
+    /// Add a ratflector port, stored in the database (docs/ratflectors.md).
+    RatflectorAdd {
+        rfl: RatflectorSpec,
+        reply: Reply<Value>,
+    },
+    /// Change a ratflector added in the app. `password`: `None` keeps it,
+    /// `Some(None)` removes it.
+    RatflectorEdit {
+        id: String,
+        host: String,
+        tcp_port: u16,
+        password: Option<Option<String>>,
+        reply: Reply<Value>,
+    },
+    RatflectorRemove {
+        id: String,
+        reply: Reply<Value>,
+    },
+}
+
+/// A ratflector to add in the app.
+#[derive(Debug, Clone)]
+pub struct RatflectorSpec {
+    pub name: String,
+    pub host: String,
+    pub tcp_port: u16,
+    pub password: Option<String>,
 }
 
 /// Largest file accepted by `transfers.sendFile` (legacy transfers of this
@@ -198,6 +229,12 @@ struct PortState {
     /// Most transmissions of a chat line that asks for a receipt; 0 asks
     /// for none (`chat_sends`, ADR-0011).
     chat_sends: u32,
+    /// `host:port` of a ratflector port.
+    address: Option<String>,
+    /// A ratflector port with a password set.
+    login: bool,
+    /// Added in the app (stored in the database), not in the configuration file.
+    from_app: bool,
 }
 
 fn unix_ms() -> i64 {
@@ -391,6 +428,11 @@ struct Engine {
     test: Option<diag::TestSession>,
     /// Chat receipts between Aether DV stations (ADR-0011).
     receipts: receipts::Receipts,
+    /// Work left unfinished by the previous run, picked up once the
+    /// ports have had time to open.
+    recovery: Option<recovery::Recovery>,
+    /// Ratflectors added in the app.
+    app_rfls: Vec<ratflectors::AppRatflector>,
 }
 
 impl Engine {
@@ -685,13 +727,25 @@ impl Engine {
                 })));
             }
             Cmd::Ports(r) => {
-                let mut v: Vec<Value> = self
-                    .ports
-                    .iter()
-                    .map(|(name, p)| json!({ "id": name, "name": name, "kind": p.kind, "pathKind": p.path_kind, "state": p.state, "detail": p.detail, "civ": p.civ.is_some(), "radioFastData": p.radio_fast, "pieceBytes": p.piece_bytes, "pieceBytesConfig": p.piece_bytes_config, "link": p.link_mode.map(LinkMode::as_str), "chatSends": p.link_mode.map(|_| p.chat_sends), "route": self.route_json(name), "channel": self.channel_json(name) }))
-                    .collect();
-                v.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-                let _ = r.send(Ok(Value::Array(v)));
+                let _ = r.send(Ok(self.ports_json()));
+            }
+            Cmd::RatflectorAdd { rfl, reply } => {
+                let res = self.ratflector_add(rfl).await;
+                let _ = reply.send(res);
+            }
+            Cmd::RatflectorEdit {
+                id,
+                host,
+                tcp_port,
+                password,
+                reply,
+            } => {
+                let res = self.ratflector_edit(&id, host, tcp_port, password).await;
+                let _ = reply.send(res);
+            }
+            Cmd::RatflectorRemove { id, reply } => {
+                let res = self.ratflector_remove(&id).await;
+                let _ = reply.send(res);
             }
             Cmd::ChatSend {
                 port,
@@ -945,11 +999,12 @@ impl Engine {
             }
             Cmd::Transfers {
                 include_finished,
+                limit,
                 reply,
             } => {
                 let res = self
                     .store
-                    .transfers(include_finished, 500)
+                    .transfers(include_finished, limit)
                     .map(|v| {
                         Value::Array(
                             v.iter()
@@ -971,14 +1026,22 @@ impl Engine {
                         self.apply_xfer(effs).await;
                         Ok(json!({ "id": id, "state": "failed", "stateReason": "cancelled" }))
                     }
-                    None => Err(ApiError::new(
-                        E_NOT_FOUND,
-                        format!("no active transfer {id}"),
-                    )),
+                    None => self.cancel_stored_transfer(&id),
                 };
                 let _ = reply.send(res);
             }
         }
+    }
+
+    /// Every port, sorted by name, as `ports.list` gives them.
+    fn ports_json(&self) -> Value {
+        let mut v: Vec<Value> = self
+            .ports
+            .iter()
+            .map(|(name, p)| json!({ "id": name, "name": name, "kind": p.kind, "pathKind": p.path_kind, "state": p.state, "detail": p.detail, "civ": p.civ.is_some(), "radioFastData": p.radio_fast, "pieceBytes": p.piece_bytes, "pieceBytesConfig": p.piece_bytes_config, "link": p.link_mode.map(LinkMode::as_str), "chatSends": p.link_mode.map(|_| p.chat_sends), "route": self.route_json(name), "channel": self.channel_json(name), "address": p.address, "login": p.login, "source": if p.from_app { "app" } else { "file" } }))
+            .collect();
+        v.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        Value::Array(v)
     }
 
     fn now(&self) -> u64 {
@@ -1030,6 +1093,7 @@ impl Engine {
     }
 
     async fn tick(&mut self) {
+        self.recovery_tick().await;
         self.route_tick().await;
         self.receipts_tick().await;
         self.access_check_tick();
@@ -1258,10 +1322,9 @@ impl Engine {
                 "destination must be CQCQCQ or a callsign of up to 8 characters",
             ));
         }
-        let (mut frame, enc) = self.station.chat_frame(&dst, &body);
+        let (frame, enc) = self.station.chat_frame(&dst, &body);
         // Check it encodes before storing the line.
         to_wire(&frame, enc)?;
-        let receipt = self.wants_receipt(&port, &dst);
         let mut line = ChatLine {
             id: 0,
             port_id: Some(port.clone()),
@@ -1279,16 +1342,29 @@ impl Engine {
             .store
             .insert_chat(&line)
             .map_err(|e| ApiError::new(E_INTERNAL, e.to_string()))?;
+        self.chat_dispatch(&port, &line, frame, enc).await
+    }
+
+    /// Hands a stored outgoing line to its port, with a receipt request
+    /// and any receipts owed to the station riding along.
+    async fn chat_dispatch(
+        &mut self,
+        port: &str,
+        line: &ChatLine,
+        mut frame: Frame,
+        enc: PayloadEncoding,
+    ) -> Result<Value, ApiError> {
+        let receipt = self.wants_receipt(port, &line.dst);
         if receipt {
             frame.seq = receipts::seq_for(line.id);
         }
         let bytes = to_wire(&frame, enc)?;
         if receipt {
-            self.expect_receipt(line.id, &port, &line.dst, frame.seq, bytes.clone());
+            self.expect_receipt(line.id, port, &line.dst, frame.seq, bytes.clone());
         }
         // Receipts we owe this station ride with the line if they can.
-        let receipts = self.receipts_to_ride(&port, &line.dst, &bytes).await;
-        let tx = self.ports[&port].tx.clone();
+        let receipts = self.receipts_to_ride(port, &line.dst, &bytes).await;
+        let tx = self.ports[port].tx.clone();
         tx.send(PortCmd::Send {
             bytes,
             priority: Priority::Chat,
@@ -1298,7 +1374,7 @@ impl Engine {
         })
         .await
         .map_err(|_| ApiError::new(E_INTERNAL, "port stopped"))?;
-        let mut v = chat_json(&line);
+        let mut v = chat_json(line);
         self.receipt_fields(line.id, &mut v);
         self.publish("chat.line", v.clone());
         Ok(v)
@@ -1539,6 +1615,20 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
                 piece_bytes_config: piece_bytes,
                 link_mode,
                 chat_sends,
+                address: match pc {
+                    PortConfig::Ratflector { host, tcp_port, .. } => {
+                        Some(ratflectors::address(host, *tcp_port))
+                    }
+                    _ => None,
+                },
+                login: matches!(
+                    pc,
+                    PortConfig::Ratflector {
+                        password: Some(_),
+                        ..
+                    }
+                ),
+                from_app: false,
             },
         );
     }
@@ -1599,7 +1689,10 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         started: Instant::now(),
         rpc_job: 0,
         receipts: receipts::Receipts::new(cfg.receipt_wait_s),
+        recovery: None,
+        app_rfls: Vec::new(),
     };
+    engine.open_app_ratflectors();
     for (port, note) in start_notes {
         engine.log("info", Some(&port), &note);
     }
@@ -1617,6 +1710,7 @@ pub fn start(cfg: &Config) -> Result<EngineHandle, String> {
         }
     }
     engine.load_position_settings();
+    engine.recovery_at_start();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

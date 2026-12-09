@@ -442,6 +442,7 @@ impl Engine {
             "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
             "uptimeMs": self.started.elapsed().as_millis() as u64, "createdAt": unix_ms(),
             "ports": ports, "config": self.config_summary,
+            "appRatflectors": self.app_ratflectors_summary(),
         });
         files.push((
             "about.json".into(),

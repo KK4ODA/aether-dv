@@ -60,6 +60,18 @@ fn s(params: &Value, k: &str) -> Result<String, ApiError> {
         .ok_or_else(|| ApiError::new(E_INVALID, format!("missing string parameter '{k}'")))
 }
 
+/// `tcpPort`, 1 to 65535; ratflectors default to 9000.
+fn tcp_port(params: &Value) -> Result<u16, ApiError> {
+    match params.get("tcpPort") {
+        None | Some(Value::Null) => Ok(9000),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .ok_or_else(|| ApiError::new(E_INVALID, "tcpPort: a number from 1 to 65535")),
+    }
+}
+
 fn opt_s(params: &Value, k: &str) -> Option<String> {
     params.get(k).and_then(Value::as_str).map(str::to_string)
 }
@@ -336,12 +348,52 @@ async fn session(
                     .get("includeFinished")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(500) as u32;
                 ask(&engine, |reply| Cmd::Transfers {
                     include_finished,
+                    limit,
                     reply,
                 })
                 .await
             }
+            "ratflectors.add" => {
+                match (s(&params, "name"), s(&params, "host"), tcp_port(&params)) {
+                    (Ok(name), Ok(host), Ok(tcp_port)) => {
+                        let rfl = crate::engine::RatflectorSpec {
+                            name,
+                            host,
+                            tcp_port,
+                            password: opt_s(&params, "password"),
+                        };
+                        ask(&engine, |reply| Cmd::RatflectorAdd { rfl, reply }).await
+                    }
+                    (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => Err(e),
+                }
+            }
+            "ratflectors.edit" => match (s(&params, "id"), s(&params, "host"), tcp_port(&params)) {
+                // Absent: keep the password; null or "": remove it.
+                (Ok(id), Ok(host), Ok(tcp_port)) => match params.get("password") {
+                    Some(v) if !(v.is_string() || v.is_null()) => {
+                        Err(ApiError::new(E_INVALID, "password: a string or null"))
+                    }
+                    v => {
+                        let password = v.map(|v| v.as_str().map(str::to_string));
+                        ask(&engine, |reply| Cmd::RatflectorEdit {
+                            id,
+                            host,
+                            tcp_port,
+                            password,
+                            reply,
+                        })
+                        .await
+                    }
+                },
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => Err(e),
+            },
+            "ratflectors.remove" => match s(&params, "id") {
+                Ok(id) => ask(&engine, |reply| Cmd::RatflectorRemove { id, reply }).await,
+                Err(e) => Err(e),
+            },
             "transfers.cancel" => match s(&params, "id") {
                 Ok(id) => ask(&engine, |reply| Cmd::CancelTransfer { id, reply }).await,
                 Err(e) => Err(e),

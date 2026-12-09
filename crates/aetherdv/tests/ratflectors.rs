@@ -1,0 +1,209 @@
+//! Ratflectors added in the app (docs/ratflectors.md): added, used,
+//! changed and removed while the engine runs, and back after a restart.
+//! Validation level: Simulated (aether-rfd on loopback).
+
+use std::time::Duration;
+
+use aether_rfd::server::{Server, ServerConfig};
+use aetherdv::config::Config;
+use aetherdv::engine::{self, ApiEvent, Cmd, EngineHandle, RatflectorSpec};
+use serde_json::Value;
+use tokio::sync::{broadcast, oneshot};
+use tokio::time::timeout;
+
+async fn ask(
+    h: &EngineHandle,
+    make: impl FnOnce(oneshot::Sender<Result<Value, engine::ApiError>>) -> Cmd,
+) -> Result<Value, engine::ApiError> {
+    let (tx, rx) = oneshot::channel();
+    h.cmd.send(make(tx)).await.unwrap();
+    rx.await.unwrap()
+}
+
+async fn wait_for(
+    rx: &mut broadcast::Receiver<ApiEvent>,
+    what: &str,
+    pred: impl Fn(&ApiEvent) -> bool,
+) -> ApiEvent {
+    timeout(Duration::from_secs(15), async {
+        loop {
+            let ev = rx.recv().await.expect("event stream");
+            if pred(&ev) {
+                return ev;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+}
+
+fn config(call: &str, port: u16, db: &std::path::Path) -> Config {
+    Config::parse(&format!(
+        "callsign = \"{call}\"\ndb = {:?}\n[[port]]\nkind = \"ratflector\"\nname = \"net\"\nhost = \"127.0.0.1\"\ntcp_port = {port}\n",
+        db.to_str().unwrap()
+    ))
+    .unwrap()
+}
+
+async fn ports(h: &EngineHandle) -> Vec<Value> {
+    ask(h, Cmd::Ports)
+        .await
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn spec(name: &str, host: &str, tcp_port: u16) -> RatflectorSpec {
+    RatflectorSpec {
+        name: name.into(),
+        host: host.into(),
+        tcp_port,
+        password: None,
+    }
+}
+
+#[tokio::test]
+async fn a_ratflector_added_in_the_app_works_at_once_and_after_a_restart() {
+    let srv = Server::start("127.0.0.1:0", ServerConfig::default())
+        .await
+        .unwrap();
+    let port = srv.local_addr.port();
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("a.db");
+    let b = engine::start(&config("W4DRS", port, &dir.path().join("b.db"))).unwrap();
+    let mut b_ev = b.events.subscribe();
+
+    {
+        let a = engine::start(&config("KK4ODA", port, &db)).unwrap();
+        let mut a_ev = a.events.subscribe();
+
+        // Bad input is refused with a reason.
+        for bad in [
+            spec("net", "127.0.0.1", port),
+            spec("club", "http://127.0.0.1", port),
+            spec("club", "127.0.0.1", 0),
+            spec("a/b", "127.0.0.1", port),
+        ] {
+            let rfl = bad.clone();
+            assert!(
+                ask(&a, |reply| Cmd::RatflectorAdd { rfl, reply })
+                    .await
+                    .is_err(),
+                "{bad:?}"
+            );
+        }
+
+        let rfl = spec("club", "127.0.0.1", port);
+        ask(&a, |reply| Cmd::RatflectorAdd { rfl, reply })
+            .await
+            .unwrap();
+        let changed = wait_for(&mut a_ev, "ports.changed", |e| e.topic == "ports.changed").await;
+        assert!(changed
+            .data
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "club"));
+        wait_for(&mut a_ev, "club up", |e| {
+            e.topic == "port.state" && e.data["portId"] == "club" && e.data["state"] == "up"
+        })
+        .await;
+        let list = ports(&a).await;
+        let club = list.iter().find(|p| p["id"] == "club").unwrap();
+        assert_eq!(club["source"], "app");
+        assert_eq!(club["address"], format!("127.0.0.1:{port}"));
+        assert_eq!(club["login"], false);
+        let net = list.iter().find(|p| p["id"] == "net").unwrap();
+        assert_eq!(net["source"], "file");
+
+        // Chat goes out on it.
+        ask(&a, |reply| Cmd::ChatSend {
+            port: "club".into(),
+            dst: "W4DRS".into(),
+            body: "via the club ratflector".into(),
+            reply,
+        })
+        .await
+        .unwrap();
+        let got = wait_for(&mut b_ev, "chat at B", |e| {
+            e.topic == "chat.line" && e.data["direction"] == "in" && e.data["kind"] == "text"
+        })
+        .await;
+        assert_eq!(got.data["body"], "via the club ratflector");
+
+        // The configuration file's ratflector is not edited from the app.
+        let err = ask(&a, |reply| Cmd::RatflectorEdit {
+            id: "net".into(),
+            host: "127.0.0.1".into(),
+            tcp_port: port,
+            password: None,
+            reply,
+        })
+        .await
+        .unwrap_err();
+        assert!(
+            err.message.contains("configuration file"),
+            "{}",
+            err.message
+        );
+
+        // A password is kept, and shown only as set.
+        ask(&a, |reply| Cmd::RatflectorEdit {
+            id: "club".into(),
+            host: "127.0.0.1".into(),
+            tcp_port: port,
+            password: Some(Some("secret".into())),
+            reply,
+        })
+        .await
+        .unwrap();
+        let club = ports(&a)
+            .await
+            .into_iter()
+            .find(|p| p["id"] == "club")
+            .unwrap();
+        assert_eq!(club["login"], true);
+        assert!(!club.to_string().contains("secret"));
+    }
+
+    // After a restart the ratflector is back, with its password.
+    let a = engine::start(&config("KK4ODA", port, &db)).unwrap();
+    let mut a_ev = a.events.subscribe();
+    let club = ports(&a)
+        .await
+        .into_iter()
+        .find(|p| p["id"] == "club")
+        .expect("club restored");
+    assert_eq!(club["login"], true);
+    assert_eq!(club["source"], "app");
+
+    ask(&a, |reply| Cmd::RatflectorRemove {
+        id: "club".into(),
+        reply,
+    })
+    .await
+    .unwrap();
+    wait_for(&mut a_ev, "ports.changed", |e| e.topic == "ports.changed").await;
+    assert!(ports(&a).await.iter().all(|p| p["id"] != "club"));
+    let err = ask(&a, |reply| Cmd::ChatSend {
+        port: "club".into(),
+        dst: "W4DRS".into(),
+        body: "gone".into(),
+        reply,
+    })
+    .await
+    .unwrap_err();
+    assert!(err.message.contains("club"), "{}", err.message);
+    let err = ask(&a, |reply| Cmd::RatflectorRemove {
+        id: "net".into(),
+        reply,
+    })
+    .await
+    .unwrap_err();
+    assert!(
+        err.message.contains("configuration file"),
+        "{}",
+        err.message
+    );
+}

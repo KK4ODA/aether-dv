@@ -371,3 +371,14 @@ body.resizing { cursor: col-resize; user-select: none; }
   .map-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 180px; }
   .map-side { border-left: 0; border-top: 1px solid var(--line-hair); }
 }
+
+/* ---- Ratflectors ---- */
+.rflview > * { max-width: 900px; }
+.rflview .lede { color: var(--text-2); margin: 0 0 var(--s5); max-width: 68ch; }
+.rflview .rfl-list { margin-bottom: var(--s5); }
+.rflview .acts { display: inline-flex; gap: var(--s2); }
+.rflview .grid td.addr { font-variant-numeric: tabular-nums; }
+.rflview .grid.wrap td { white-space: normal; height: auto; padding: var(--s2) var(--s4); vertical-align: top; }
+.rfl-guide { border-top: 1px solid var(--line-hair); margin-top: var(--s5); }
+.rfl-guide p { max-width: 72ch; }
+.rfl-guide code { font-size: var(--fs-sm); background: var(--bg-sunken); padding: 1px 5px; border-radius: var(--r-sm, 3px); overflow-wrap: anywhere; }

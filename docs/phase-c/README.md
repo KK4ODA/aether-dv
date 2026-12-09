@@ -60,7 +60,7 @@ A finding from building this: the stale-ACK guard in ARQ-1 (P20) originally igno
 
 ## Scripted interop run (C1, C6)
 
-D-RATS answers pings and version requests and accepts files and forms automatically, so most of C1 can run unattended against a D-RATS station:
+D-RATS answers pings and version requests and accepts files and forms automatically, so most of C1 can run unattended against a D-RATS station. Run it on a private ratflector, not a public one: D-RATS's own `d-rats_repeater.py` is the legacy ratflector C1 calls for, and `docs/ratflectors.md` has the setup. Add it in the app under **Ratflectors**, and name the port `net` to match the commands below.
 
 ```bash
 ./target/release/aetherdv-bench --token-file aetherdv.token --port net --peer W4DRS --rounds 50 --out c1-ratflector.json

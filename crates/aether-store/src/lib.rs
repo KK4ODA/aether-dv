@@ -211,6 +211,13 @@ impl Store {
         Ok(s)
     }
 
+    /// SQLite's own consistency check: `["ok"]` when the file is sound.
+    pub fn integrity_check(&self) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare("PRAGMA integrity_check")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect()
+    }
+
     pub fn schema_version(&self) -> Result<i64> {
         let exists: bool = self.conn.query_row(
             "SELECT count(*) > 0 FROM sqlite_master WHERE type='table' AND name='schema_migrations'",
@@ -343,6 +350,17 @@ impl Store {
              ORDER BY id DESC LIMIT ?3",
         )?;
         let rows = st.query_map(params![port_id, before_id, limit], chat_row)?;
+        rows.collect()
+    }
+
+    /// Outgoing lines still `queued`, oldest first: after a restart, the
+    /// lines the engine had not handed to a radio when it stopped.
+    pub fn chat_unsent(&self) -> Result<Vec<ChatLine>> {
+        let mut st = self.conn.prepare(
+            "SELECT id,port_id,direction,src,dst,kind,body,at,tx_state,frame_crc,receipt_at FROM chat_lines
+             WHERE direction='out' AND tx_state='queued' ORDER BY id",
+        )?;
+        let rows = st.query_map([], chat_row)?;
         rows.collect()
     }
 
@@ -520,6 +538,15 @@ impl Store {
         rows.collect()
     }
 
+    /// Messages `queued` or `sending`, oldest first.
+    pub fn messages_in_flight(&self) -> Result<Vec<MessageRow>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {MESSAGE_COLS} FROM messages WHERE state IN ('queued','sending') ORDER BY created_at, id"
+        ))?;
+        let rows = st.query_map([], message_row)?;
+        rows.collect()
+    }
+
     pub fn message_events(&self, id: &str) -> Result<Vec<MessageEvent>> {
         let mut st = self.conn.prepare(
             "SELECT id,message_id,at,state,hop,port_id,path_kind,evidence,detail FROM message_events
@@ -639,37 +666,36 @@ impl Store {
         Ok(())
     }
 
+    /// Ends an unfinished transfer as `failed`, keeping its progress.
+    pub fn fail_transfer(&self, id: &str, reason: &str, at: i64) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE transfers SET state='failed', state_reason=?2, updated_at=?3
+             WHERE id=?1 AND state NOT IN ('done','failed','cancelled')",
+            params![id, reason, at],
+        )?;
+        Ok(n > 0)
+    }
+
     /// Newest first; finished ones (done/failed/cancelled) only if asked.
     pub fn transfers(&self, include_finished: bool, limit: u32) -> Result<Vec<TransferRow>> {
-        let mut st = self.conn.prepare(
-            "SELECT id,direction,protocol,peer,port_id,filename,sha256,total_bytes,wire_bytes,block_size,
-                done_bytes,state,state_reason,retries,wrap_warning,created_at,updated_at,message_id FROM transfers
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {TRANSFER_COLS} FROM transfers
              WHERE ?1 OR state NOT IN ('done','failed','cancelled')
-             ORDER BY created_at DESC, id DESC LIMIT ?2",
-        )?;
-        let rows = st.query_map(params![include_finished, limit], |r| {
-            Ok(TransferRow {
-                id: r.get(0)?,
-                direction: r.get(1)?,
-                protocol: r.get(2)?,
-                peer: r.get(3)?,
-                port_id: r.get(4)?,
-                filename: r.get(5)?,
-                sha256: r.get(6)?,
-                total_bytes: r.get(7)?,
-                wire_bytes: r.get(8)?,
-                block_size: r.get(9)?,
-                done_bytes: r.get(10)?,
-                state: r.get(11)?,
-                state_reason: r.get(12)?,
-                retries: r.get(13)?,
-                wrap_warning: r.get::<_, i64>(14)? != 0,
-                created_at: r.get(15)?,
-                updated_at: r.get(16)?,
-                message_id: r.get(17)?,
-            })
-        })?;
+             ORDER BY created_at DESC, id DESC LIMIT ?2"
+        ))?;
+        let rows = st.query_map(params![include_finished, limit], transfer_from_row)?;
         rows.collect()
+    }
+
+    /// One transfer by id, finished or not.
+    pub fn transfer(&self, id: &str) -> Result<Option<TransferRow>> {
+        self.conn
+            .query_row(
+                &format!("SELECT {TRANSFER_COLS} FROM transfers WHERE id=?1"),
+                params![id],
+                transfer_from_row,
+            )
+            .optional()
     }
 
     // ---- engine events ------------------------------------------------------
@@ -747,6 +773,33 @@ impl Store {
             .execute("DELETE FROM settings WHERE key=?1", [key])?;
         Ok(())
     }
+}
+
+const TRANSFER_COLS: &str =
+    "id,direction,protocol,peer,port_id,filename,sha256,total_bytes,wire_bytes,block_size,
+    done_bytes,state,state_reason,retries,wrap_warning,created_at,updated_at,message_id";
+
+fn transfer_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TransferRow> {
+    Ok(TransferRow {
+        id: r.get(0)?,
+        direction: r.get(1)?,
+        protocol: r.get(2)?,
+        peer: r.get(3)?,
+        port_id: r.get(4)?,
+        filename: r.get(5)?,
+        sha256: r.get(6)?,
+        total_bytes: r.get(7)?,
+        wire_bytes: r.get(8)?,
+        block_size: r.get(9)?,
+        done_bytes: r.get(10)?,
+        state: r.get(11)?,
+        state_reason: r.get(12)?,
+        retries: r.get(13)?,
+        wrap_warning: r.get::<_, i64>(14)? != 0,
+        created_at: r.get(15)?,
+        updated_at: r.get(16)?,
+        message_id: r.get(17)?,
+    })
 }
 
 #[cfg(test)]

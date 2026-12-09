@@ -466,6 +466,16 @@ function onEvent(topic, d) {
       if (S.view === 'messages') loadMessages().then(render);
       break;
     }
+    case 'ports.changed': {
+      if (Array.isArray(d)) S.ports = d;
+      const ids = new Set(S.ports.map((p) => p.id));
+      if (S.channel !== 'all' && !S.channel.startsWith('call:') && !ids.has(S.channel)) S.channel = 'all';
+      if (RflView && RflView.edit && !ids.has(RflView.edit.id)) {
+        RflView.edit = null;
+        drawRflForms();
+      }
+      break;
+    }
     case 'port.route': {
       const p = S.ports.find((x) => x.id === d.portId);
       if (p) p.route = d.route;
@@ -497,13 +507,13 @@ function fmtPos(lat, lon) {
 function renderAll() {
   renderRail();
   renderRailPos();
-  if (!S.connected && !['radios', 'sounds'].includes(S.view)) {
+  if (!S.connected && !['radios', 'sounds', 'ratflectors'].includes(S.view)) {
     renderConnect();
     return;
   }
   if (!S.connected) {
     // Setup help and sound settings don't need the engine.
-    (S.view === 'radios' ? renderRadios : renderSounds)($('#main'));
+    ({ radios: renderRadios, sounds: renderSounds, ratflectors: renderRatflectors })[S.view]($('#main'));
     return;
   }
   $('#mycall').textContent = S.me;
@@ -511,7 +521,7 @@ function renderAll() {
   renderRail();
   renderDrawer();
   const main = $('#main');
-  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, stations: renderStations, position: renderPosition, map: renderMap, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics };
+  const views = { chat: renderChat, messages: renderMessages, transfers: renderTransfers, stations: renderStations, position: renderPosition, map: renderMap, ratflectors: renderRatflectors, radios: renderRadios, sounds: renderSounds, diagnostics: renderDiagnostics };
   (views[S.view] || renderChat)(main);
   if (S.portOpen) renderPort();
 }
@@ -538,7 +548,7 @@ function renderStrip() {
         h('span', { class: 'plate-nums' }, p.detail && down ? p.detail : [h('b', {}, heard), ' heard in the last hour']),
       ];
       if (r) kids.push(h('span', { class: 'plate-route' }, where || 'Direct'), h('span', { class: 'plate-chan' }, status));
-      if (!r) return h('li', { class: 'plate', 'data-mode': m.mode, 'data-state': down ? 'down' : 'ok', 'aria-label': label }, ...kids);
+      if (!r) return h('li', { class: 'plate', 'data-mode': m.mode, 'data-state': down ? 'down' : 'ok', 'aria-label': p.address ? `${label}, ${p.address}` : label, title: p.address || null }, ...kids);
       return h('li', { class: 'plate', 'data-mode': m.mode, 'data-state': down ? 'down' : held ? 'held' : 'ok' },
         h('button', { class: 'plate-btn', title: 'Route and channel details', 'aria-label': `${label}. Open route and channel`, onclick: () => openPort(p.id) }, ...kids));
     }),
@@ -3568,6 +3578,240 @@ function findRadio(id) {
   return [null, null];
 }
 
+// ---------------------------------------------------------------- ratflectors
+// Ratflectors added here are kept by the engine (ratflectors.add/edit/
+// remove); those in the configuration file are listed, not edited.
+// docs/ratflectors.md has the same guide at more length.
+let RflView = null;
+
+// From the D-RATS project's ratflectors.yml (2026-12-09). It does not say
+// which servers are up.
+const PUBLIC_RFL = [
+  ['sewx', 'sewx.ratflector.com', 'Southeastern Weather Net'],
+  ['k3pdr', 'k3pdr.dstargateway.org', 'Philadelphia Digital Radio Association'],
+  ['StTammany', 'sttammany.ratflector.com', 'St Tammany, Louisiana'],
+  ['pldares', 'pldares.ratflector.com', 'Paulding County ARES, West Metro Atlanta'],
+  ['gaares', 'gaares.ratflector.com', 'Georgia ARES'],
+  ['gwinnettares', 'gwinnettares.ratflector.com', 'Gwinnett County ARES, NE Metro Atlanta'],
+  ['ae5he', 'ae5he.ham-radio-op.net', 'El Paso, Texas'],
+];
+
+function renderRatflectors(main) {
+  if (RflView && main.contains(RflView.el)) {
+    drawRflList();
+    if (RflView.connected !== S.connected) drawRflForms();
+    return;
+  }
+  RflView = { add: { name: '', host: '', port: '9000', password: '' }, edit: null, err: '', msg: '', busy: false };
+  RflView.list = h('div', { class: 'rfl-list' });
+  RflView.forms = h('div', { class: 'posform' });
+  RflView.el = h('div', { class: 'doc rflview' },
+    h('div', { class: 'doc-head' }, h('h1', {}, 'Ratflectors')),
+    h('p', { class: 'lede' }, 'A ratflector relays D-RATS traffic between stations over the internet. Every station connected to one hears every other, as on a shared radio channel, and nothing is stored for stations that are not connected.'),
+    RflView.list, RflView.forms, rflGuide());
+  drawRflList();
+  drawRflForms();
+  main.replaceChildren(RflView.el);
+  main.scrollTop = 0;
+}
+
+function drawRflList() {
+  const V = RflView;
+  if (!S.connected) {
+    V.list.replaceChildren(h('p', { class: 'muted' }, 'Connect to the engine to see, add or change ratflectors. The guide below works without it.'));
+    return;
+  }
+  const rfls = S.ports.filter((p) => p.kind === 'ratflector');
+  if (!rfls.length) {
+    V.list.replaceChildren(h('p', { class: 'muted' }, 'No ratflectors yet. Add one below.'));
+    return;
+  }
+  V.list.replaceChildren(h('div', { class: 'tablewrap' }, h('table', { class: 'grid' },
+    h('thead', {}, h('tr', {}, ...['Name', 'Address', 'Login', 'State', 'Set up in', ''].map((c) => h('th', { scope: 'col' }, c)))),
+    h('tbody', {}, ...rfls.map((p) => {
+      const word = PORT_WORDS[p.state] || p.state;
+      const down = ['lost', 'auth_failed', 'backoff'].includes(p.state);
+      const mine = p.source === 'app';
+      return h('tr', {},
+        h('td', {}, p.name),
+        h('td', { class: 'addr' }, p.address || ''),
+        h('td', {}, p.login ? 'Password' : 'None'),
+        h('td', { title: p.detail || '' }, down ? h('span', { class: 'st fail' }, p.detail ? `${word}: ${p.detail}` : word) : word),
+        h('td', {}, mine ? 'This app' : 'Configuration file'),
+        h('td', {}, mine ? h('span', { class: 'acts' },
+          h('button', { class: 'btn quiet', type: 'button', 'aria-label': `Edit ${p.name}`, onclick: () => rflStartEdit(p) }, 'Edit'),
+          h('button', { class: 'btn quiet', type: 'button', 'aria-label': `Remove ${p.name}`, onclick: () => rflRemove(p) }, 'Remove'),
+        ) : h('span', { class: 'faint', title: 'Change it in the configuration file, then restart the engine.' }, 'Edit in the file')));
+    })))));
+}
+
+function drawRflForms() {
+  const V = RflView;
+  V.connected = S.connected;
+  if (!S.connected) {
+    V.forms.replaceChildren();
+    return;
+  }
+  const focusId = document.activeElement && document.activeElement.id;
+  const field = (id, label, control, hint) => h('div', { class: 'prow' },
+    h('label', { for: id }, label), h('div', { class: 'pctl' }, control, hint ? h('p', { class: 'muted hint' }, hint) : null));
+  const input = (obj, id, k, attrs = {}) => h('input', {
+    class: 'field', id, value: obj[k], autocomplete: 'off', spellcheck: 'false',
+    oninput: (e) => { obj[k] = e.target.value; V.err = ''; }, ...attrs,
+  });
+  const kids = [];
+  if (V.err) kids.push(h('p', { class: 'error-text', role: 'alert' }, V.err));
+  if (V.msg) kids.push(h('p', { class: 'ok-text', role: 'status' }, V.msg));
+
+  const E = V.edit;
+  if (E) {
+    const p = S.ports.find((x) => x.id === E.id);
+    kids.push(h('fieldset', {}, h('legend', {}, `Change ${E.id}`),
+      field('rfl-e-host', 'Host', input(E, 'rfl-e-host', 'host')),
+      field('rfl-e-port', 'Port', input(E, 'rfl-e-port', 'port', { inputmode: 'numeric', style: 'max-width:110px' })),
+      field('rfl-e-pw', 'Password', input(E, 'rfl-e-pw', 'password', {
+        type: 'password', disabled: E.clear ? true : null,
+        placeholder: p && p.login ? 'Leave empty to keep the current one' : 'Only if the operator gave you one',
+      }), p && p.login ? h('label', { class: 'radio' }, h('input', {
+        type: 'checkbox', id: 'rfl-e-clear', checked: E.clear ? true : null,
+        onchange: (e) => { E.clear = e.target.checked; drawRflForms(); },
+      }), ' Remove the password') : null),
+      h('div', { class: 'pos-actions' },
+        h('button', { class: 'btn primary', type: 'button', disabled: V.busy ? true : null, onclick: rflSaveEdit }, 'Save and reconnect'),
+        h('button', { class: 'btn quiet', type: 'button', onclick: () => { V.edit = null; V.err = ''; drawRflForms(); } }, 'Cancel'),
+        h('p', { class: 'muted hint' }, `Saving reconnects ${E.id}. Transfers in progress on it are cancelled.`))));
+  }
+
+  const A = V.add;
+  const pick = h('select', {
+    class: 'field', id: 'rfl-public',
+    onchange: (e) => {
+      const r = PUBLIC_RFL.find(([n]) => n === e.target.value);
+      if (r) Object.assign(A, { name: r[0], host: r[1], port: '9000', password: '' });
+      V.err = '';
+      drawRflForms();
+    },
+  }, h('option', { value: '' }, 'None: I will type the details'),
+  ...PUBLIC_RFL.map(([n, host, who]) => h('option', { value: n, selected: A.host === host ? true : null }, `${n}: ${who}`)));
+  kids.push(h('fieldset', {}, h('legend', {}, 'Add a ratflector'),
+    field('rfl-public', 'Fill in a public one', pick, 'From the D-RATS project\'s list, which does not say which servers are up today.'),
+    field('rfl-name', 'Name', input(A, 'rfl-name', 'name', { maxlength: 24, placeholder: 'club', style: 'max-width:220px' }),
+      'What the app calls this port: on its plate and in chat.'),
+    field('rfl-host', 'Host', h('span', { class: 'inline' }, input(A, 'rfl-host', 'host', { placeholder: 'ratflector.example.org' }),
+      h('button', { class: 'btn quiet', type: 'button', onclick: () => { A.host = '127.0.0.1'; drawRflForms(); } }, 'This computer')),
+    'Host name or IP address, without http:// or the port.'),
+    field('rfl-port', 'Port', input(A, 'rfl-port', 'port', { inputmode: 'numeric', style: 'max-width:110px' }), 'Nearly always 9000.'),
+    field('rfl-pw', 'Password', input(A, 'rfl-pw', 'password', { type: 'password', placeholder: 'Only if the operator gave you one', style: 'max-width:260px' }),
+      'The user name sent is your call sign.'),
+    h('div', { class: 'pos-actions' },
+      h('button', { class: 'btn primary', type: 'button', disabled: V.busy ? true : null, onclick: rflAdd }, 'Add and connect'))));
+  V.forms.replaceChildren(...kids);
+  if (focusId && document.getElementById(focusId)) document.getElementById(focusId).focus();
+}
+
+// '' is the default 9000; anything else must be a whole number.
+function rflPort(v) {
+  const t = String(v).trim();
+  if (!t) return 9000;
+  return /^\d{1,5}$/.test(t) ? Number(t) : NaN;
+}
+
+async function rflCall(method, params, done) {
+  const V = RflView;
+  V.busy = true;
+  V.err = '';
+  V.msg = '';
+  drawRflForms();
+  try {
+    const r = await Engine.call(method, params);
+    done(r);
+  } catch (e) {
+    // Engine messages start in lower case.
+    V.err = e.message.charAt(0).toUpperCase() + e.message.slice(1);
+  }
+  V.busy = false;
+  drawRflForms();
+  drawRflList();
+}
+
+function rflAdd() {
+  const V = RflView;
+  const A = V.add;
+  const port = rflPort(A.port);
+  if (Number.isNaN(port)) {
+    V.err = 'The port must be a number, usually 9000.';
+    drawRflForms();
+    return;
+  }
+  rflCall('ratflectors.add', { name: A.name.trim(), host: A.host.trim(), tcpPort: port, password: A.password || null }, (r) => {
+    V.msg = `Added ${r.id}. It is connecting now; its state is in the list above and on its plate at the top.`;
+    V.add = { name: '', host: '', port: '9000', password: '' };
+  });
+}
+
+function rflStartEdit(p) {
+  const V = RflView;
+  const m = /^\[?(.*?)\]?:(\d+)$/.exec(p.address || '');
+  V.edit = { id: p.id, host: m ? m[1] : '', port: m ? m[2] : '9000', password: '', clear: false };
+  V.err = '';
+  V.msg = '';
+  drawRflForms();
+  const el = document.getElementById('rfl-e-host');
+  if (el) el.focus();
+}
+
+function rflSaveEdit() {
+  const V = RflView;
+  const E = V.edit;
+  const port = rflPort(E.port);
+  if (Number.isNaN(port)) {
+    V.err = 'The port must be a number, usually 9000.';
+    drawRflForms();
+    return;
+  }
+  const params = { id: E.id, host: E.host.trim(), tcpPort: port };
+  if (E.clear) params.password = null;
+  else if (E.password) params.password = E.password;
+  rflCall('ratflectors.edit', params, (r) => {
+    V.msg = `Saved. ${r.id} is reconnecting with the new settings.`;
+    V.edit = null;
+  });
+}
+
+function rflRemove(p) {
+  if (!confirm(`Remove ${p.name}? The app disconnects from it and forgets it. Transfers in progress on it are cancelled.`)) return;
+  rflCall('ratflectors.remove', { id: p.id }, (r) => {
+    RflView.msg = `Removed ${r.id}.`;
+    if (RflView.edit && RflView.edit.id === r.id) RflView.edit = null;
+  });
+}
+
+function rflGuide() {
+  const code = (t) => h('code', {}, t);
+  return h('section', { class: 'rfl-guide', 'aria-labelledby': 'rfl-guide-h' },
+    h('h2', { id: 'rfl-guide-h' }, 'Public ratflectors'),
+    h('p', {}, 'A public ratflector is open to any licensed station. Everything sent through it reaches everyone connected, so send nothing you would not say on the air. The D-RATS project lists these, all on port 9000:'),
+    h('div', { class: 'tablewrap' }, h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, ...['Name', 'Host', 'Group'].map((c) => h('th', { scope: 'col' }, c)))),
+      h('tbody', {}, ...PUBLIC_RFL.map(([n, host, who]) => h('tr', {}, h('td', {}, n), h('td', { class: 'addr' }, host), h('td', {}, who)))))),
+    h('p', { class: 'muted' }, 'The list does not say which servers are up today. Several belong to ARES groups that carry real traffic on them: keep tests there to a few lines, a ping and one small file, and run long or repeated tests on a private ratflector.'),
+    h('h2', {}, 'Private ratflectors'),
+    h('p', {}, 'A private ratflector is one you run. Only the stations you tell about it connect, and it can require a password. The host to enter depends on where the stations are:'),
+    h('div', { class: 'tablewrap' }, h('table', { class: 'grid wrap' },
+      h('thead', {}, h('tr', {}, ...['Stations', 'Host', 'Also needed'].map((c) => h('th', { scope: 'col' }, c)))),
+      h('tbody', {},
+        h('tr', {}, h('td', {}, 'All on the computer running it'), h('td', { class: 'addr' }, '127.0.0.1'), h('td', {}, 'Nothing')),
+        h('tr', {}, h('td', {}, 'On the same home or club network'), h('td', {}, 'That computer\'s local IP address (Windows: ', code('ipconfig'), ', the IPv4 Address line)'),
+          h('td', {}, 'Allow it through that computer\'s firewall on private networks')),
+        h('tr', {}, h('td', {}, 'Anywhere on the internet'), h('td', {}, 'Your public IP address or a dynamic DNS name'),
+          h('td', {}, 'Forward TCP port 9000 on the router to that computer, and require passwords'))))),
+    h('p', {}, h('b', {}, 'On Windows with D-RATS: '), 'D-RATS includes the legacy ratflector, the one D-RATS stations use. In the MSYS2 UCRT64 window run ',
+      code('cd ~/D-Rats && ./d-rats_repeater.py'), '. On its Settings tab tick Accept incoming connections, keep Port at 9000 and click On. For passwords, tick Require Authentication and, under Edit Users, add one line per station: the call sign, a space and its password. Trust localhost lets stations on the same computer in without one.'),
+    h('p', {}, h('b', {}, 'On Linux or a Raspberry Pi: '), 'Aether\'s own server, built from the source, runs with ', code('aetherdv-rfd --listen 0.0.0.0:9000'),
+      '. Add ', code('--users users.txt'), ' (one call sign and password per line) to require passwords.'),
+    h('p', { class: 'muted' }, 'A ratflector reachable from the internet without a password relays anything anyone sends, under your connection.'));
+}
+
 function renderRadios(main) {
   loadGuides();
   const d = Guides.data;
@@ -3747,8 +3991,9 @@ function renderSounds(main) {
 // ---------------------------------------------------------------- routing
 function route() {
   const v = (location.hash || '#chat').slice(1);
-  S.view = ['chat', 'messages', 'transfers', 'stations', 'position', 'map', 'radios', 'sounds', 'diagnostics'].includes(v) ? v : 'chat';
+  S.view = ['chat', 'messages', 'transfers', 'stations', 'position', 'map', 'ratflectors', 'radios', 'sounds', 'diagnostics'].includes(v) ? v : 'chat';
   if (S.view === 'position') PosForm = null; // fresh from the engine's settings
+  if (S.view === 'ratflectors') RflView = null;
   if (S.view !== 'chat') $('#main').replaceChildren();
   if (S.view === 'messages' && S.connected) loadMessages().then(render);
   render();
