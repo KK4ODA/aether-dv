@@ -153,13 +153,15 @@ A draft has **Send**. A failed message has **Retry**.
 
 The **Delivery** panel shows the message's state and a timeline of what happened, with the port and the evidence for each step. The states are **Draft**, **Queued**, **Sending**, **Handed off**, **Delivered**, **Unconfirmed**, **Failed**, **Expired**, and **Received**.
 
-**Handed off** means the receiving station acknowledged every block. D-RATS sends no delivery receipt, so a message to a D-RATS station stops at **Handed off**. Aether DV never shows **Delivered** without end-to-end evidence.
+**Handed off** means the receiving station acknowledged every block. An Aether DV station that stores a message addressed to it then sends a receipt, and the message becomes **Delivered**. The timeline names the station that stored it and the time. D-RATS sends no receipt, so a message to a D-RATS station stops at **Handed off**. Aether DV never shows **Delivered** without a receipt.
+
+A receipt is one short transmission. If none arrives within twice the receipt wait (90 seconds by default), the app asks the station again, up to three times, with the wait doubling each time. It asks only a station known to run Aether DV. A message that gets no answer stays **Handed off**. The asking stops when the engine restarts, but a receipt that arrives later still counts.
 
 ## Transfers
 
 Transfers lists every file sent and received. To send a file, use **Send file…** in Chat.
 
-The table shows the file, the direction, the station, the port, the state, the progress, and the retries. A send ends at **Handed off** when every block is acknowledged. A receive ends at **Received**. A failed transfer shows the reason. While a port's channel is held, the state also names why, and the transfer's timers are paused.
+The table shows the file, the direction, the station, the port, the state, the progress, and the retries. A send shows **Handed off** when every block is acknowledged, and **Delivered** when the receiving station says it stored the file. Hover over **Delivered** to see the station and the time. Only Aether DV stations send this receipt. A receive ends at **Received**. A failed transfer shows the reason. While a port's channel is held, the state also names why, and the transfer's timers are paused.
 
 A file over 256 blocks is marked "⚠ large". A D-RATS receiver can lose data in such a file without either side noticing.
 
@@ -371,6 +373,7 @@ Some things differ from D-RATS:
 
 - D-RATS chat has no receipts. Lines to a D-RATS station show **Transmitted**.
 - A message or file to a D-RATS station ends at **Handed off**, because D-RATS sends no delivery receipt.
+- An ICS-213 message from Aether DV asks for a receipt with one extra element in the form's path. D-RATS reads the path by element name and ignores it.
 - Aether DV accepts incoming files up to `max_incoming_kib`, 4096 KiB by default, and eight at a time. A larger offer is refused, and D-RATS reports it as interrupted.
 - Received file names are made safe. An existing file is never overwritten: a second copy gets a number, such as `report (1).txt`.
 - Aether DV never asks a sender to resume. It honours a resume that D-RATS asks of it.

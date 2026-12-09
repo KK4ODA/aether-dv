@@ -81,8 +81,13 @@ def main():
            lambda: x("INSERT INTO transfers(id,direction,protocol,peer,filename,total_bytes,block_size,state,created_at,updated_at) VALUES ('t1','send','legacy_file','W1AW','f','big',512,'queued',?,?)", (NOW, NOW)), True)
     expect("valid legacy transfer accepted",
            lambda: x("INSERT INTO transfers(id,direction,protocol,peer,filename,total_bytes,block_size,state,wrap_warning,created_at,updated_at) VALUES ('t2','send','legacy_file','W1AW','f',300000,512,'queued',1,?,?)", (NOW, NOW)), False)
+    x("UPDATE transfers SET state='done', sha256=? WHERE id='t2'", ("ab" * 32,))
+    expect("a sent transfer takes a receipt time and station (0002)",
+           lambda: x("UPDATE transfers SET receipt_at=?, receipt_by='W1AW' WHERE id='t2'", (NOW,)), False)
+    expect("STRICT typing: text receipt time rejected",
+           lambda: x("UPDATE transfers SET receipt_at='soon' WHERE id='t2'"), True)
     v = x("SELECT max(version) FROM schema_migrations").fetchone()[0]
-    checks.append((v == 1, "schema_migrations records version 1", f"version={v}"))
+    checks.append((v == 2, "schema_migrations records version 2", f"version={v}"))
 
     failed = 0
     for ok, name, detail in checks:

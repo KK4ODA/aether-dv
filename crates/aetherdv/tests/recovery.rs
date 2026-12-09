@@ -123,6 +123,8 @@ async fn work_left_by_a_stopped_engine_is_picked_up_at_the_next_start() {
             .unwrap();
         }
         s.upsert_transfer(&TransferRow {
+            receipt_at: None,
+            receipt_by: None,
             id: "t-half".into(),
             message_id: None,
             direction: "send".into(),
@@ -272,6 +274,8 @@ async fn cancel_ends_a_transfer_with_no_live_session() {
     Store::open(Some(&db))
         .unwrap()
         .upsert_transfer(&TransferRow {
+            receipt_at: None,
+            receipt_by: None,
             id: "t-orphan".into(),
             message_id: None,
             direction: "receive".into(),

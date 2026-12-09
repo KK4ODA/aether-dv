@@ -90,6 +90,20 @@ pub(super) struct Via<'a> {
     handoff: Option<(&'a str, &'a str)>,
 }
 
+impl<'a> Via<'a> {
+    pub(super) fn new(
+        port: &'a str,
+        path_kind: &'a str,
+        handoff: Option<(&'a str, &'a str)>,
+    ) -> Self {
+        Via {
+            port,
+            path_kind,
+            handoff,
+        }
+    }
+}
+
 fn rand_u32() -> u32 {
     let mut b = [0u8; 4];
     getrandom::fill(&mut b).expect("OS random source");
@@ -246,6 +260,7 @@ impl Engine {
         form.path.dst = dst.clone();
         form.path.mid = Some(aether_forms::message_id(&me, secs, rand_u32()));
         form.path.hops = vec![me.clone()];
+        form.path.receipt = true;
         let m = MessageRow {
             id: uuid::Uuid::now_v7().to_string(),
             mid: form.path.mid.clone().unwrap_or_default(),
@@ -360,7 +375,15 @@ impl Engine {
         if !self.ports.contains_key(&port) {
             return Err(ApiError::new(E_NOT_FOUND, format!("no port {port}")));
         }
-        let form = Form::parse(&m.xml).map_err(form_err)?;
+        let mut form = Form::parse(&m.xml).map_err(form_err)?;
+        // Our own messages ask for an end-to-end receipt (ADR-0012); a
+        // draft from before 0.3.25 lacks the request.
+        let xml = if m.src.eq_ignore_ascii_case(&self.station.callsign) && !form.path.receipt {
+            form.path.receipt = true;
+            form.to_xml()
+        } else {
+            m.xml.clone()
+        };
         // The session name is only shown in the peer's transfer list.
         let name: String = form
             .title
@@ -391,7 +414,7 @@ impl Engine {
                 &dst,
                 Class::Form,
                 &name,
-                m.xml.as_bytes(),
+                xml.as_bytes(),
                 Some(id.to_string()),
             )
             .await
@@ -460,17 +483,22 @@ impl Engine {
             .map(|m| !std::mem::replace(&mut m.message_sending, true))
             .unwrap_or(false);
         match s.state {
-            "done" => self.message_state(
-                id,
-                "handed_off",
-                Some("sent"),
-                Some("every block acknowledged by the station; D-RATS sends no delivery receipt"),
-                Some(Via {
-                    port: s.port.as_str(),
-                    path_kind,
-                    handoff: Some((s.peer.as_str(), "arq_ack")),
-                }),
-            ),
+            "done" => {
+                self.message_state(
+                    id,
+                    "handed_off",
+                    Some("sent"),
+                    Some("every block acknowledged by the station; waiting for its receipt (D-RATS sends none)"),
+                    Some(Via {
+                        port: s.port.as_str(),
+                        path_kind,
+                        handoff: Some((s.peer.as_str(), "arq_ack")),
+                    }),
+                );
+                if let Ok(Some(m)) = self.store.message(id) {
+                    self.delivery_awaits(&s.port, &s.peer, super::delivery::Object::Message(m.mid));
+                }
+            }
             "failed" | "cancelled" => self.message_state(
                 id,
                 "failed",
@@ -538,6 +566,10 @@ impl Engine {
             .mid
             .clone()
             .unwrap_or_else(|| aether_forms::message_id(peer, now / 1000, rand_u32()));
+        let asked = form.path.receipt;
+        if asked {
+            self.note_aether(peer);
+        }
         if let Ok(Some(existing)) = self.store.message_by_mid(&mid) {
             self.log(
                 "info",
@@ -547,6 +579,15 @@ impl Engine {
                     existing.folder
                 ),
             );
+            // The sender sent it again, so our receipt may have been lost.
+            if existing.folder == "inbox" && self.owes_receipt(port, peer, asked, false) {
+                let r = super::delivery::Receipt {
+                    obj: super::delivery::Object::Message(mid),
+                    by: me,
+                    at_secs: existing.created_at / 1000,
+                };
+                self.send_delivery_receipt(port, peer, &r);
+            }
             return;
         }
         let src = match form.sender() {
@@ -608,6 +649,14 @@ impl Engine {
                     "message.state",
                     json!({ "message": summary_json(&m), "event": event_json(&ev) }),
                 );
+                if m.dst.eq_ignore_ascii_case(&me) && self.owes_receipt(port, peer, asked, false) {
+                    let r = super::delivery::Receipt {
+                        obj: super::delivery::Object::Message(m.mid.clone()),
+                        by: me,
+                        at_secs: now / 1000,
+                    };
+                    self.send_delivery_receipt(port, peer, &r);
+                }
             }
             Err(e) => self.log("error", Some(port), &format!("cannot store message: {e}")),
         }

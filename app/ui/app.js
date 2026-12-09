@@ -1391,7 +1391,10 @@ const MSG_STATE = {
   handed_off: ['pending', 'Handed off'], delivered: ['ok', 'Delivered'], unconfirmed: ['unknown', 'Unconfirmed'],
   failed: ['fail', 'Failed'], expired: ['fail', 'Expired'], received: ['ok', 'Received'],
 };
-const EVIDENCE = { arq_ack: 'acknowledged by the station', operator: 'by you', tcp_accepted: 'accepted by the server', receipt: 'receipt', alp_complete: 'complete' };
+const EVIDENCE = { arq_ack: 'acknowledged by the station', operator: 'by you', tcp_accepted: 'accepted by the server', receipt: 'receipt from the station', alp_complete: 'complete' };
+// Who an event's hop is: where it came from, who stored it, or where it went.
+const hopWords = (e) => (e.state === 'received' ? `from ${e.hop}` : e.state === 'delivered' ? `stored by ${e.hop}` : `to ${e.hop}`);
+const firstUpper = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : '');
 const stBadge = (state) => {
   const [c, w] = MSG_STATE[state] || ['unknown', state];
   return h('span', { class: `st ${c}` }, w);
@@ -1444,11 +1447,11 @@ async function renderMessages(main) {
     delivery.replaceChildren(
       h('h2', {}, 'Delivery'),
       h('div', { class: 'verdict' }, h('span', { class: `st ${c}` }, w),
-        h('p', {}, m.state === 'handed_off' ? 'Every block was acknowledged by the station. D-RATS sends no delivery receipt, so this is the strongest evidence available.' : m.stateReason || '')),
+        h('p', {}, m.state === 'handed_off' ? 'Every block was acknowledged by the station. An Aether DV station then says it stored the message, and the state becomes Delivered. D-RATS sends no receipt, so for a D-RATS station this is the strongest evidence available.' : firstUpper(m.stateReason || ''))),
       h('ol', { class: 'ladder' }, ...events.map((e) => h('li', { class: e.state === 'failed' ? 'fail' : 'done' },
         h('span', { class: 'what' }, (MSG_STATE[e.state] || [0, e.state])[1]),
         h('span', { class: 'when' }, hms(e.at)),
-        h('span', { class: 'how' }, [e.portId, e.hop ? `${e.state === 'received' ? 'from' : 'to'} ${e.hop}` : null, EVIDENCE[e.evidence]].filter(Boolean).join(' · '))))));
+        h('span', { class: 'how' }, [e.portId, e.hop ? hopWords(e) : null, EVIDENCE[e.evidence]].filter(Boolean).join(' · '))))));
   } catch (e) {
     doc.replaceChildren(h('p', { class: 'error-text' }, e.message));
   }
@@ -1524,7 +1527,7 @@ function renderTransfers(main) {
           h('td', {}, t.direction === 'send' ? 'Send' : 'Receive'),
           h('td', { class: 'call' }, t.peer),
           h('td', {}, p ? p.name : t.portId || ''),
-          h('td', {}, t.state === 'done' ? h('span', { class: 'st ok', title: t.stateReason || '' }, t.direction === 'send' ? 'Handed off' : 'Received')
+          h('td', {}, t.state === 'done' ? (t.direction === 'send' ? xferDoneWord(t) : h('span', { class: 'st ok', title: t.stateReason || '' }, 'Received'))
             : t.state === 'failed' ? h('span', { class: 'st fail', title: t.stateReason || '' }, t.stateReason || 'Failed')
             : h('span', { class: 'st pending', title: p && p.channel && p.channel.holdsTimers ? 'Timers are paused while the channel is held' : '' },
               p && (routeHeld(p) || (p.channel && p.channel.holdsTimers)) ? `${xferWord(t)}, ${(routeHeld(p) ? GATE_WORDS[p.route.gate] : channelWords(p)).toLowerCase()}` : xferWord(t))),
@@ -1533,6 +1536,15 @@ function renderTransfers(main) {
           h('td', {}, active ? h('button', { class: 'btn quiet', onclick: () => cancelTransfer(t) }, 'Cancel')
             : t.direction === 'receive' && t.state === 'done' && t.savedPath ? showFileButton(t.savedPath) : null));
       }))) : h('p', { class: 'empty' }, 'No transfers yet.'))));
+}
+
+// A finished send: Delivered once the station that stored it says so
+// (ADR-0012), else Handed off (every block acknowledged).
+function xferDoneWord(t) {
+  if (t.receiptAt) {
+    return h('span', { class: 'st ok', title: `Stored by ${t.receiptBy || t.peer} at ${new Date(t.receiptAt).toLocaleString()}` }, 'Delivered');
+  }
+  return h('span', { class: 'st ok', title: 'Every block was acknowledged. No receipt from the station yet; D-RATS stations send none.' }, 'Handed off');
 }
 
 // ---------------------------------------------------------------- route panel
