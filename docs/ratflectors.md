@@ -65,6 +65,26 @@ In its window, on the **Settings** tab:
 
 The first time, Windows asks whether to let Python accept connections: allow it on private networks. The settings and the user list are kept in `%APPDATA%\D-RATS-EV` (`repeater.config` and `users.txt`).
 
+D-RATS itself then needs a port that points at this ratflector. In D-RATS **Preferences**, under **Radio**, edit or add a port of type **Network** with host `127.0.0.1` (or the ratflector computer's address) and port `9000`. A fresh D-RATS install has a network port pointing at `ref.d-rats.com`, which does not resolve. Its log then repeats `did not connect: Unable to connect ([Errno 11002] getaddrinfo failed)`, and Aether stations never appear in D-RATS.
+
+To start both without opening a terminal, save these as `.bat` files (Notepad, **Save as type** **All files**). Start the ratflector first:
+
+```bat
+@echo off
+set MSYSTEM=UCRT64
+set CHERE_INVOKING=1
+"C:\msys64\usr\bin\bash.exe" -lc "cd ~/D-Rats && ./d-rats_repeater.py"
+if errorlevel 1 pause
+```
+
+```bat
+@echo off
+set MSYSTEM=UCRT64
+set CHERE_INVOKING=1
+"C:\msys64\usr\bin\bash.exe" -lc "cd ~/D-Rats && ./d-rats.py"
+if errorlevel 1 pause
+```
+
 ### With Aether's server on Linux or a Raspberry Pi
 
 `aetherdv-rfd` is Aether's ratflector. It speaks the same protocol as `d-rats_repeater.py`, and drops duplicate frames that the legacy one forwards again. It is not yet part of the Windows release; build it from the source:
@@ -85,4 +105,4 @@ The port plate shows the state, and Diagnostics has the full log.
 
 - **Reconnecting** with "connect timed out" or "connection refused": the host or port is wrong, the server is down, or a firewall blocks port 9000. The app keeps retrying, waiting longer each time.
 - **Login refused**: the server requires a password and the one entered is wrong or missing, or your call sign is not in its user list. Edit the ratflector and enter the password the operator gave you.
-- Connected, but no stations heard: nobody else is connected, or they are on a different ratflector. Check that both stations use the same host and port.
+- Connected, but no stations heard: nobody else is connected, or they are on a different ratflector. Check that both stations use the same host and port. A D-RATS station must also have its own network port connected: look for `did not connect` in the D-RATS log.

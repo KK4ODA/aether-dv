@@ -26,7 +26,7 @@ Layering note: message delivery lives in `aetherdv` (`engine/messages.rs`) for t
 
 | ID | Criterion | Status |
 |---|---|---|
-| C1 | Interop with unmodified D-RATS 0.4.2 (chat, ping, status, ICS-213, 10 KB file; PTY and ratflector) | **Ready to test; not yet run against D-RATS** (this environment can't run it). Chat, ping, version and file/form transfer are implemented to the D-RATS 0.4.x wire behaviour. Simulated evidence: a 10 KB file and a form between two engines through `aetherdv-rfd`, and a scripted D-RATS-shaped sender (compressed frames, 512-byte blocks, END) received byte-exact. ICS-213 is composed, sent and received between two engines (and through the real binaries); the XML follows `formgui.py` (double escaping, path, message id) but has not yet been opened by D-RATS. |
+| C1 | Interop with unmodified D-RATS 0.4.2 (chat, ping, status, ICS-213, 10 KB file; PTY and ratflector) | **Partial (Field, ratflector)**: on 2026-12-09, Aether 0.3.21 (KK4ODA) and D-RATS at d0e7a39 (WD5EMA) on one Windows PC, through `d-rats_repeater.py`, passed by hand: chat both ways, ping, a 10 KB file each way and an ICS-213 each way. Status was not seen, because D-RATS sends it only at sign-on, at sign-off and after it answers a ping; 0.3.22 shows it by name ("Unattended") instead of as a digit. Still to do: the scripted 50-round run (`aetherdv-bench`, in the installer from 0.3.22), a status received after a ping, and the PTY path. |
 | C2 | Ratflector reconnect with back-off; half-open detection; no loss of queued items | **Partial (Simulated)**: back-off with jitter, keepalive (60 s / 15 s × 4), queued chat sent after reconnect, honest failure states. Not yet tested against real NAT timeouts or public ratflectors. |
 | C3 | HW-0…HW-7 on the IC-9700 and ID-52 PLUS in slow mode | **Needs you**: procedure below |
 | C4 | Over the air with D-RATS | **Needs you** |
@@ -66,6 +66,15 @@ D-RATS answers pings and version requests and accepts files and forms automatica
 ./target/release/aetherdv-bench --token-file aetherdv.token --port net --peer W4DRS --rounds 50 --out c1-ratflector.json
 ./target/release/aetherdv-bench --token-file aetherdv.token --port IC-9700 --peer W4DRS --rounds 10 --gap 5 --out c1-rf-slow.json
 ```
+
+On Windows (0.3.22 or later), the bench is installed next to the app. From PowerShell:
+
+```powershell
+$bench = "$env:LOCALAPPDATA\Aether DV\aetherdv-bench.exe", "$env:ProgramFiles\Aether DV\aetherdv-bench.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
+& $bench --token-file "$env:APPDATA\org.aetherdv.desktop\aetherdv.token" --port net --peer WD5EMA --rounds 50 --out c1-ratflector.json
+```
+
+The `.exe` installer puts the app in `%LOCALAPPDATA%\Aether DV`, the `.msi` in `Program Files\Aether DV`; the first line finds whichever is there.
 
 It prints a table (success %, median and p90 time, goodput) and exits non-zero if anything failed. For C1, the criterion is 100% of 50 exchanges per test. The JSON report plus a support bundle (`aetherdv-cli bundle captures`) is the evidence. Exchanges D-RATS can't start on its own still need a person at the D-RATS station: D-RATS→Aether chat, form and file, and the status message.
 

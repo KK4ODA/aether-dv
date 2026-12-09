@@ -74,7 +74,7 @@ C1 and C3–C4 need a D-RATS station and the owner's radios, and C6 needs the ha
 **Status 2026-12-08:**
 - C3 is done for the IC-9700 and ID-52 PLUS in slow mode, on simplex (bench Tests 1 to 5, 3 to 6 November; `bench-results.md`).
 - C4 is done between two Aether DV stations over the air, on simplex and through the WX4GPB C and W4DOC C repeaters (0.3.7 to 0.3.17). It has **not** been run with a D-RATS station.
-- C1 and C6 are still open. Neither has been run against unmodified D-RATS 0.4.2, so interop is shown only against D-RATS-shaped test traffic.
+- C1 is partly run: on 2026-12-09, chat both ways, ping, a 10 KB file and an ICS-213 each way passed by hand against D-RATS (commit d0e7a39) through `d-rats_repeater.py`. The scripted 50-round run, status and the PTY path are still open. C6 is still open.
 - C2 has not been tried against a public ratflector or real NAT timeouts. The soak runner (Phase E) now exercises dropped and stalled ratflector connections in simulation.
 
 ### Phase D — DV Fast Data
