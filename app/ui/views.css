@@ -402,7 +402,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .manual li > ul, .manual li > ol { margin: var(--s1, 2px) 0; }
 .manual table.grid { width: auto; max-width: 100%; margin: 0 0 var(--s4); }
 .manual th, .manual td { text-align: left; padding: 4px var(--s5) 4px 0; vertical-align: top; border-bottom: 1px solid var(--line-hair); }
-.manual code { font-size: var(--fs-sm); background: var(--bg-sunken); padding: 1px 5px; border-radius: var(--r-sm, 3px); overflow-wrap: anywhere; }
+.manual code { font-size: var(--fs-sm); background: var(--bg-sunken); padding: 0 3px; border-radius: var(--r-sm, 3px); overflow-wrap: anywhere; }
 .manual pre { background: var(--bg-sunken); padding: var(--s3) var(--s4); border-radius: var(--r-sm, 3px); overflow: auto; max-width: 90ch; }
 .manual pre code { background: none; padding: 0; }
 .manual a { color: var(--text-1); }
