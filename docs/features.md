@@ -1,6 +1,6 @@
 # Features compared with D-RATS
 
-Aether DV speaks the D-RATS protocol, so it does what a D-RATS station does on the air and adds what D-RATS lacks: repeater awareness, error correction, delivery receipts, and recovery after a crash. This page lists the features both have, the ones only Aether DV has, and what is planned. It describes Aether DV 0.3.24 and D-RATS 0.4.2 (commit d0e7a39).
+Aether DV speaks the D-RATS protocol, so it does what a D-RATS station does on the air and adds what D-RATS lacks: repeater awareness, error correction, delivery receipts, and recovery after a crash. This page lists the features both have, the ones only Aether DV has, and what is planned. It describes Aether DV 0.3.25 and D-RATS 0.4.2 (commit d0e7a39).
 
 Each Aether DV feature names how far it has been tested:
 - **On air**: between real stations over RF, through a repeater or on simplex.
