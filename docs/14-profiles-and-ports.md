@@ -1,6 +1,6 @@
 # 14 — Configuration profiles and more port types: design note
 
-Date: 2026-12-09 · Status: **adopted by the owner (2026-12-09); being built in this order: profiles, packet, RPMI, text**
+Date: 2026-12-09 · Status: **adopted by the owner (2026-12-09); P1 to P4 built 2026-12-09, Simulated; bench plan `docs/bench-tests-ports.md`**
 
 Evidence tags as in `03`. Builds on:
 - `11` (analog FM through a TNC: D-RATS's packet framing, modems, transports)

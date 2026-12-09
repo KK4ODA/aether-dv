@@ -26,6 +26,7 @@ Each Aether DV feature names how far it has been tested:
 | DV slow data and DV Fast Data | Fast Data is a radio setting for both programs | On air (Fast Data: IC-9700 and TM-D750) |
 | Ratflector client, with password login | Yes | D-RATS's own ratflector |
 | Ratflector server | `aetherdv-rfd`, built from source on Linux | Simulated |
+| Packet radio through a TNC or sound modem (KISS, AGWPE) | AX.25 UI frames from the station's own call sign, which D-RATS on a KISS or AGWPE port reads; reads D-RATS's frames with and without an AX.25 header. Direwolf, Soundmodem, radio TNCs | Simulated |
 | Relay messages through other stations | Along a route the sender writes (`RELAY;STATION`, the D-RATS form), off by default, with limits on radio ports. No static routes yet | Simulated |
 
 ## Features only Aether DV has
@@ -57,12 +58,17 @@ Each Aether DV feature names how far it has been tested:
 - **A ratflector server that drops duplicates.** `aetherdv-rfd` drops repeated frames that the D-RATS ratflector forwards again. *Simulated.*
 
 **Ease of use**
+- **Profiles in the app.** **Station** makes, edits, copies and renames configuration profiles and starts the engine from one, so no one has to edit a text file. Comments in the file are kept. *Simulated (Chromium with the desktop commands stood in).*
 - **Ratflectors in the app.** Add, edit, disable and remove ratflectors with no restart. A list of public ratflectors and a guide to running a private one are built in. *D-RATS's own ratflector.*
 - **Offline maps.** Download the area on screen at a chosen detail; the size is shown first. The map then works with no internet.
 - **Position from a phone.** Live position from a phone app such as GPS2IP over Wi-Fi, with each of its connection methods, as well as from a USB or serial GPS. Automatic position reports go out only after moving 200 m.
 - **ICS-309 Communications Log.** **Log** lists a period's chat, status, messages and files from the station's own record, and saves them as a printable ICS-309 form and a CSV file. Blank lines on the last page take traffic written by hand. *Simulated.*
 - **Conversation tabs.** A tab per radio port, an All traffic tab, and a tab per station, with unread counts. Keyboard shortcuts for sending, switching tabs, and clearing.
 - **Installers and signed updates** for Windows, macOS (Apple silicon) and Linux (.deb, .rpm, AppImage). The app offers each update and checks its signature before installing it.
+
+**More ways onto the air**
+- **HF and FM data modems** ([design note 14](14-profiles-and-ports.md) §3). Messages, files and chat to one station through VARA HF, VARA FM, Mercury, Data2G or Aether HF, driven through RadioPost's modem interface (RPMI), with receipts end to end. *Simulated (RPMI's simulated channel).*
+- **MT63 text with flmsg's ICS-213** (§4). Chat and ICS-213 messages as MT63 text that flmsg stations read, with no flmsg on the computer, through fldigi or an RPMI modem. Messages from flmsg stations arrive in the Inbox. *Simulated (fldigi stood in; flmsg's format from its source).*
 
 **Safety and diagnostics**
 - **Safer receiving.** Received file names are cleaned and never overwrite a file. Incoming transfers have size limits, and compressed data that expands without limit is refused. Remote file listing and pulling are not offered to other stations.
@@ -85,7 +91,7 @@ On the roadmap (phases D to F in [the roadmap](08-risks-and-roadmap.md)):
 Proposed in design notes, awaiting a decision:
 - **Relays that find the route themselves**, from reachability shared over the internet, with precedence order and an air-time budget on RF; and ratflector clusters across sites with automatic failover ([design note 13](13-resilient-servers-and-relays.md)).
 - **Faster internet paths**: direct links between stations, a unicast relay, and AREDN or HamWAN networks ([design note 12](12-fast-ip-paths.md)).
-- **Analog FM** through a packet TNC (KISS or AGWPE) ([design note 11](11-analog-fm-mode.md)).
+- **MT63 in Aether HF**, so text ports need no fldigi ([design note 14](14-profiles-and-ports.md) §4.2).
 - **Hosting a ratflector from the app.**
 
 ## What D-RATS has that Aether DV does not yet
@@ -95,7 +101,7 @@ Proposed in design notes, awaiting a decision:
 - Sending its own station status.
 - Remote file and form listing and pulling, and position requests.
 - Scheduled broadcasts (QSTs), an email gateway, Winlink, and sockets over a session.
-- TNC, KISS, AX.25 and AGWPE connections.
+- AX.25 digipeater handling beyond a fixed path, and Bluetooth LE TNCs.
 - Plugins, translations into German, Spanish, Italian and Dutch, and a spelling check.
 
 Winlink, an APRS-IS gateway, the email gateway, socket forwarding, more forms, the form designer, and mobile apps are deferred until after the first full release.

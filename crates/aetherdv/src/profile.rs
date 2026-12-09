@@ -360,6 +360,24 @@ host = "192.168.1.20"
         assert!(render(FILE, &j).unwrap_err().contains("unique"));
     }
 
+    /// What the Station editor writes for each new port kind (checked in
+    /// Chromium) is a profile the engine accepts.
+    #[test]
+    fn the_editors_new_port_kinds_parse() {
+        let j = json!({
+            "callsign": "KK4ODA",
+            "port": [
+                { "kind": "packet", "name": "FM", "protocol": "agwpe", "host": "127.0.0.1", "tcp_port": 8000, "repeater": true },
+                { "kind": "rpmi", "name": "HF", "modem": "vara-fm", "listen": false },
+                { "kind": "text", "name": "MT63", "modem": "fldigi", "mode": "MT63-1KS" },
+                { "kind": "ratflector", "name": "net", "host": "h", "tcp_port": 9000, "disabled": true },
+            ],
+        });
+        let out = render("", &j).unwrap();
+        let c = Config::parse(&out).unwrap();
+        assert_eq!(c.ports.len(), 4);
+    }
+
     #[test]
     fn files_are_listed_renamed_and_duplicated() {
         let d = tempfile::tempdir().unwrap();
