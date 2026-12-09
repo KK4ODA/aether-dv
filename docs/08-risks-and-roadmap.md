@@ -98,9 +98,9 @@ C1 and C3–C4 need a D-RATS station and the owner's radios, and C6 needs the ha
 - **Exit:** a 6-hour soak test with fault injection (cut from 72 hours by owner decision, 2026-12-08), with no lost queued messages and no stuck transfers.
 
 **Status 2026-12-08:**
-- E3, partly: messaging, ICS-213, transfers, connections, diagnostics, a position view and the map with offline maps (0.3.20) are built. The screen-reader pass is not done.
+- E3, partly: messaging, ICS-213, transfers, connections, diagnostics, a position view, the map with offline maps (0.3.20) and ratflector setup (0.3.21) are built. The screen-reader pass is not done.
 - E4, partly: after a crash the engine now fails unfinished transfers, resends queued chat lines under an hour old and resends messages left queued or sending (`docs/soak-tests.md`). The restart test in `crates/aetherdv/tests/recovery.rs` covers each case. A 10-minute soak with 14 SIGKILLs (engines and server) and 12 link faults passed: 120 accepted items, none lost or stuck, no message received twice, and `PRAGMA integrity_check` clean on both stores. Power cuts and `fsync` failures are out of scope and are not injected.
-- Exit soak: a 6-hour run (seed 20261208) started 2026-12-08 23:50 UTC; the result is pending.
+- Exit soak, not finished: a 6-hour run (seed 20261208) ran without a failure for 30 minutes (369 items accepted, 7 kills, 18 link faults) until its cloud container was stopped, before the final audit. The owner closed the soak for now (2026-12-09); the 6-hour run is left for a machine that stays up.
 - E1 and E2 are not started; they wait on D4 data.
 
 ### Phase F — Ratflector server and release

@@ -24,4 +24,4 @@ The kill -9 half of the validation is done. The `fsync` half is out of scope (ow
 - **Kill -9 soak.** `aetherdv-soak` runs two engines and the ratflector as real processes, kills them with SIGKILL at random and breaks or stalls the link between them. A 10-minute run (seed 7) made 14 kills and 12 link faults over 120 accepted items. No item was lost or stuck, no message arrived twice, and `PRAGMA integrity_check` returned `ok` for both stores.
 - **Out of scope.** Power cuts and failed `fsync` calls are not injected. Protection against them rests on `synchronous=FULL` and on the engine acting on a row only after its commit returns; it is argued, not tested.
 
-Status stays Proposed until the 6-hour soak (Phase E exit) passes.
+A 6-hour soak (2026-12-08) ran without a failure for 30 minutes, then its cloud container was stopped before the final audit. The owner closed the soak for now (2026-12-09). Status stays Proposed until a 6-hour soak (Phase E exit) passes.
