@@ -266,7 +266,7 @@ impl Station {
                     src,
                     dst,
                     kind: "status",
-                    body,
+                    body: status_text(&body),
                 });
             }
             (id::RPC, rpc::REQUEST) if for_me => match session::decode_rpc_request(&f.payload) {
@@ -326,6 +326,26 @@ impl Station {
     }
 }
 
+/// A D-RATS status frame (`chat.py` `T_STATUS`) as text: the first byte is a
+/// digit 0-9 (`station_status.py`), the rest is the operator's message.
+/// Out-of-range digits count as Unknown, as in D-RATS.
+fn status_text(payload: &str) -> String {
+    let mut chars = payload.chars();
+    let code = chars.next().and_then(|c| c.to_digit(10)).unwrap_or(0);
+    let name = match code {
+        1 => "Online",
+        2 => "Unattended",
+        9 => "Offline",
+        _ => "Unknown",
+    };
+    let msg = chars.as_str().trim();
+    if msg.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}, \u{201c}{msg}\u{201d}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,6 +364,30 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn drats_status_is_shown_by_name() {
+        assert_eq!(
+            status_text("1Online (D-RATS)"),
+            "Online, \u{201c}Online (D-RATS)\u{201d}"
+        );
+        assert_eq!(status_text("2"), "Unattended");
+        assert_eq!(
+            status_text("9Going offline"),
+            "Offline, \u{201c}Going offline\u{201d}"
+        );
+        assert_eq!(status_text("xhello"), "Unknown, \u{201c}hello\u{201d}");
+        assert_eq!(status_text(""), "Unknown");
+        let mut s = Station::new("KK4ODA", 1);
+        let e = s.on_frame(0, "net", &frame(1, 5, "WD5EMA", "CQCQCQ", b"2At lunch"));
+        assert!(e.contains(&Effect::Chat {
+            port: "net".into(),
+            src: "WD5EMA".into(),
+            dst: "CQCQCQ".into(),
+            kind: "status",
+            body: "Unattended, \u{201c}At lunch\u{201d}".into()
+        }));
     }
 
     #[test]
