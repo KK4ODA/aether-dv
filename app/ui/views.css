@@ -6,7 +6,12 @@
   text-decoration: none; border-bottom: 2px solid transparent; white-space: nowrap; }
 .channels a[aria-current="true"] { color: var(--text-1); border-bottom-color: var(--text-1); }
 .channels .n { font-size: var(--fs-xs); color: var(--text-1); background: var(--bg-select); border-radius: 8px; padding: 0 6px; }
-.log { overflow: auto; padding: var(--s3) 0; margin: 0; list-style: none; display: flex; flex-direction: column; justify-content: flex-end; }
+.log { overflow: auto; padding: var(--s3) 0; margin: 0; list-style: none; display: flex; flex-direction: column; }
+/* Lines keep their full height (a wrapped line must not be squeezed into the next one), and the
+   first line's auto margin keeps a short log at the bottom. justify-content: flex-end would hide
+   the oldest lines above the top of the scroll area once the log overflows. */
+.log > * { flex-shrink: 0; }
+.log > :first-child { margin-top: auto; }
 .line { display: grid; grid-template-columns: 64px 92px 1fr auto; gap: var(--s4); align-items: baseline;
   padding: 3px var(--s5); min-height: var(--row); }
 .line:hover { background: var(--bg-raised); }
