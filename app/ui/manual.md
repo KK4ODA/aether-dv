@@ -1,6 +1,6 @@
 # Aether DV manual
 
-This manual describes Aether DV 0.3.25.
+This manual describes Aether DV 0.3.26.
 
 Aether DV sends chat, files, ICS-213 messages, and position reports over D-STAR DV data and over ratflectors on the internet. It speaks the D-RATS protocol, so it works with D-RATS stations.
 
