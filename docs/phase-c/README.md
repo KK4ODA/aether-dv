@@ -26,7 +26,7 @@ Layering note: message delivery lives in `aetherdv` (`engine/messages.rs`) for t
 
 | ID | Criterion | Status |
 |---|---|---|
-| C1 | Interop with unmodified D-RATS 0.4.2 (chat, ping, status, ICS-213, 10 KB file; PTY and ratflector) | **Partial (Field, ratflector)**: on 2026-12-09, Aether 0.3.21 (KK4ODA) and D-RATS at d0e7a39 (WD5EMA) on one Windows PC, through `d-rats_repeater.py`, passed by hand: chat both ways, ping, a 10 KB file each way and an ICS-213 each way. Status was not seen, because D-RATS sends it only at sign-on, at sign-off and after it answers a ping; 0.3.22 shows it by name ("Unattended") instead of as a digit. Still to do: the scripted 50-round run (`aetherdv-bench`, in the installer from 0.3.22), a status received after a ping, and the PTY path. |
+| C1 | Interop with unmodified D-RATS 0.4.2 (chat, ping, status, ICS-213, 10 KB file; PTY and ratflector) | **Ratflector half done (Field)**: on 2026-12-09, Aether 0.3.22 against D-RATS at d0e7a39 through `d-rats_repeater.py` passed 250 of 250 scripted exchanges (50 each of ping, version, 1 KB file, 10 KB file and ICS-213), and chat both ways, D-RATS status, and a file and a form from D-RATS to Aether by hand ([results](../bench-results.md)). Still to do: the PTY path. |
 | C2 | Ratflector reconnect with back-off; half-open detection; no loss of queued items | **Partial (Simulated)**: back-off with jitter, keepalive (60 s / 15 s × 4), queued chat sent after reconnect, honest failure states. Not yet tested against real NAT timeouts or public ratflectors. |
 | C3 | HW-0…HW-7 on the IC-9700 and ID-52 PLUS in slow mode | **Needs you**: procedure below |
 | C4 | Over the air with D-RATS | **Needs you** |

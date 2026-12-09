@@ -1,6 +1,6 @@
 # Bench results
 
-Results of the tests in [bench-tests.md](bench-tests.md). Validation level: **Hardware** (two radios on simplex, low power, a few metres apart) and, since 2026-12-02, **on air** through WX4GPB C (see the last section). Not yet against D-RATS.
+Results of the tests in [bench-tests.md](bench-tests.md). Validation level: **Hardware** (two radios on simplex, low power, a few metres apart) and, since 2026-12-02, **on air** through WX4GPB C. Against unmodified D-RATS since 2026-12-09, through a ratflector (see the last section).
 
 ## 2026-11-03/04: IC-9700 and ID-52 PLUS on simplex (KK4ODA)
 
@@ -222,4 +222,23 @@ A second test with `piece_gap_ms = 6000` on the D750 ended when both engines sto
 **Fixed in 0.3.18:** the scanner checks every slice, the app shows why its engine stopped, and the previous console log is kept.
 
 **Next:** repeat the D750 multi-over test with `piece_gap_ms = 6000` on the D750 only. If overs are still held, set `piece_bytes = 400` instead.
+
+## 2026-12-09: C1 against D-RATS through its own ratflector (0.3.22)
+
+Setup: one Windows PC (HAM-MiniPC). Aether 0.3.22 as KK4ODA and D-RATS at commit d0e7a39 (`0.4.2.dev8`, MSYS2 UCRT64, Python 3.14) as WD5EMA, both connected to `d-rats_repeater.py` on 127.0.0.1:9000. `aetherdv-bench --port net --peer WD5EMA --rounds 50`, all five tests, 3 s between tests.
+
+| Test | n | ok | Success | Median s | p90 s | Goodput B/s (median) |
+|---|---|---|---|---|---|---|
+| ping | 50 | 50 | 100 % | 1.6 | 2.1 | |
+| version | 50 | 50 | 100 % | 1.8 | 2.6 | |
+| file1k | 50 | 50 | 100 % | 7.5 | 8.4 | 140 |
+| file10k | 50 | 50 | 100 % | 14.8 | 17.0 | 693 |
+| form (ICS-213) | 50 | 50 | 100 % | 7.7 | 8.8 | |
+
+- **All 250 exchanges passed.** The D-RATS log agrees: 150 transfer sessions completed (100 files, 50 forms in its Inbox) and 50 version requests answered, with no tracebacks, broken blocks or checksum failures. D-RATS never resent a block. Report: [c1-ratflector-2026-12-09.json](phase-c/evidence/c1-ratflector-2026-12-09.json).
+- **Aether resent blocks in 9 of 100 files**: 1 of the 1 KB files (1 retry) and 8 of the 10 KB files (14 retries). Every one completed. The likely cause is D-RATS's pre-transmit wait (next item) delaying its ACKs past Aether's retransmit timer; the Aether support bundle would confirm it.
+- **D-RATS paces the transfers.** Before each of its 804 transmissions it waited a random 0.5 to 2.0 s (mean 1.2 s), on a network port as on a radio. That wait, not the path or Aether, sets the times above: a 1 KB file needs about four D-RATS transmissions.
+- **D-RATS status** arrives after each ping reply and is shown as `status: Online, "Online (D-RATS)"`.
+- **An earlier run stopped at round 5.** D-RATS closed while receiving the fifth form, and everything after it timed out. D-RATS left nothing in `debug.log` and Windows logged no crash, so it exited rather than crashed; the cause is unknown. It did not happen again in the 50 rounds above, with D-RATS's console saved to a file.
+- **Setup finding.** A new D-RATS install has a network port pointing at `ref.d-rats.com`, which does not resolve. Until it pointed at the local ratflector, D-RATS heard nothing from Aether ([Ratflectors](ratflectors.md)).
 
