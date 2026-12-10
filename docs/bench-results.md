@@ -242,3 +242,20 @@ Setup: one Windows PC (HAM-MiniPC). Aether 0.3.22 as KK4ODA and D-RATS at commit
 - **An earlier run stopped at round 5.** D-RATS closed while receiving the fifth form, and everything after it timed out. D-RATS left nothing in `debug.log` and Windows logged no crash, so it exited rather than crashed; the cause is unknown. It did not happen again in the 50 rounds above, with D-RATS's console saved to a file.
 - **Setup finding.** A new D-RATS install has a network port pointing at `ref.d-rats.com`, which does not resolve. Until it pointed at the local ratflector, D-RATS heard nothing from Aether ([Ratflectors](ratflectors.md)).
 
+
+## 2026-12-10: TM-D750 in the truck through W4DOC C, receipts one way only (0.3.26)
+
+TM-D750 as KK4ODA-1 (Fast Data, `piece_gap_ms = 6000`, 220-byte transmissions) and the IC-9700 at home as KK4ODA (Fast Data, CI-V, the default 3.5 s gap), both on W4DOC C. One chat line each way. The summaries' start times are 17.0 s apart; on that offset the IC-9700's 218 B over reached the D750 0.1 to 0.2 s after the IC-9700's key-down, so the clocks agree to a few tenths of a second. Times below are the IC-9700's.
+
+| Result | Evidence |
+|---|---|
+| IC-9700 to D750: line and receipt arrived | The 218 B line went in one over at 26.8 s. The D750 wrote its 183 B receipt 3.9 s after the line arrived; the IC-9700 received it at 33.6 to 33.9 s. |
+| D750 to IC-9700: line arrived, receipt lost | The 265 B line went in two overs, 200 B and 65 B. The IC-9700 rebuilt it from the first over, without parity packets, at 48.3 s. |
+| The receipt collided with the D750's second over | The D750 wrote its second over 7.14 s after the first (1.13 s air estimate plus the 6.0 s gap), at 53.4 s. The IC-9700's CI-V sensed the D750's earlier overs 1.2 and 1.5 s after it wrote them, so it keyed at about 54.6 to 54.9 s. The IC-9700 waited 6.0 s after the line's last packet for the rest, then keyed its 176 B receipt at 54.34 s, on the air until 55.14 s. |
+| The D750 heard 65 B of the receipt | At 55.1 s, the end of the receipt's over. The receipt is 8 packets, and any 4 rebuild it; 65 B holds at most 3. The IC-9700 never received the D750's second over. |
+
+Only the D750's line needed a second over, so only the D750 was answered while it was still sending. With the default 3.5 s gap its second over would have started about 4 s after the first ended, inside the IC-9700's 6 s wait. The 6 s gap was the next step proposed on 2026-12-08, on the D750 only. With one station on a longer gap, the other's answers land on its later overs. This test doesn't show whether the D750 still holds or loses its later overs, because the IC-9700 was transmitting when the second over went out.
+
+**Fixed in 0.3.27:** a port waits for the rest of another station's frame for its own gap between overs plus 2.5 s, and at least 6 s. That is 6 s with the defaults and 8.5 s with `piece_gap_ms = 6000`. A receiver can't know the sender's gap, so set the same `piece_gap_ms` on every station on the repeater.
+
+**Next:** on 0.3.26, remove `piece_gap_ms` from the D750 and repeat. From 0.3.27, the 6 s gap test needs `piece_gap_ms = 6000` on both stations. Use a line long enough for two overs (more than about 220 B on the wire, as here).

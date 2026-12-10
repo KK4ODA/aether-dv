@@ -57,7 +57,10 @@ flow = "xonxoff"
 # scope = "repeater"
 # piece_gap_ms = 3500     # pause between the overs of one transmission, after the
                           # last over's air time: lets the repeater's reply end
-                          # first (default 3500 through a repeater, 400 direct)
+                          # first (default 3500 through a repeater, 400 direct).
+                          # Set the same value on every station on the repeater:
+                          # a station waits this long plus 2.5 s for another
+                          # station's next over before it transmits.
 # Other repeaters: save them in the app (port panel, Repeater) and choose one
 # there; then tune the radio to it. The app's choice is kept until the
 # route above changes (docs/10 §4.12).
