@@ -171,13 +171,29 @@ pub fn ecc_items(wire: &[u8], cap: Option<usize>, receipts: &[u16]) -> Option<Ec
     Some((out, aether_fec::group(&raw, &p)))
 }
 
-/// How long to wait for the rest of another station's error-corrected
-/// frame after its last packet arrived. A sender writes its next over
-/// 0.4 s after the last one's air time; on 2026-12-08 the next over
-/// arrived 1 to 2.3 s after the last. This was 30 s while Windows held
-/// the writes of 0.3.14 and earlier for 14 to 134 s; then a receipt
-/// waited 30 s each time the sender's last over was lost.
+/// Shortest wait for the rest of another station's error-corrected frame
+/// after its last packet arrived. With the 0.4 s direct gap, the next over
+/// arrived 1 to 2.3 s after the last (2026-12-08). This was 30 s while
+/// Windows held the writes of 0.3.14 and earlier for 14 to 134 s; then a
+/// receipt waited 30 s each time the sender's last over was lost.
 pub const INCOMING_WAIT_MS: u64 = 6_000;
+
+/// Added to a port's own gap between overs ([`incoming_wait_ms`]). The next
+/// over's first packet arrives about the gap plus 0.5 s after the last
+/// over's final packet; the rest is for key-up delays that differ between
+/// the two overs (TM-D750: 1.2 to 1.5 s, once 8.7 s).
+pub const INCOMING_SLACK_MS: u64 = 2_500;
+
+/// How long a port waits for the rest of another station's frame: the gap
+/// it leaves between its own overs plus [`INCOMING_SLACK_MS`], at least
+/// [`INCOMING_WAIT_MS`]. A receiver can't know the sender's gap, so it
+/// assumes its own. On 2026-12-10 the TM-D750 sent with
+/// `piece_gap_ms = 6000` and the IC-9700 with the 3.5 s default: the
+/// IC-9700 sent its receipt 6.0 s after the line's first over, as the
+/// D750 keyed its second, and the D750 never decoded the receipt.
+pub fn incoming_wait_ms(piece_gap_ms: u64) -> u64 {
+    INCOMING_WAIT_MS.max(piece_gap_ms.saturating_add(INCOMING_SLACK_MS))
+}
 
 /// Frames the error-correcting decoder completed, as port events.
 fn deliver_ecc(
@@ -1186,8 +1202,9 @@ pub async fn run_serial(
                 }
             }
             // Don't transmit over the rest of another station's frame.
+            let wait = incoming_wait_ms(piece_gap.load(std::sync::atomic::Ordering::Relaxed));
             let until = ecc
-                .incoming_until(now() as i64, INCOMING_WAIT_MS as i64)
+                .incoming_until(now() as i64, wait as i64)
                 .map(|t| t as u64);
             if until.is_some() != incoming.is_some() {
                 p.tap.event(
@@ -1448,6 +1465,16 @@ mod tests {
             profile_for("fast", PathPreset::Repeater, true, &set).piece_gap_ms,
             6_000
         );
+    }
+
+    #[test]
+    fn the_wait_for_another_stations_overs_covers_the_gap() {
+        // Direct and repeater defaults keep the 6 s wait.
+        assert_eq!(incoming_wait_ms(400), 6_000);
+        assert_eq!(incoming_wait_ms(3_500), 6_000);
+        // 2026-12-10: a 6 s gap put the next over 6.45 s after the last.
+        assert_eq!(incoming_wait_ms(6_000), 8_500);
+        assert_eq!(incoming_wait_ms(u64::MAX), u64::MAX);
     }
 
     #[test]

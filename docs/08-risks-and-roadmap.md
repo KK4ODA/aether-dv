@@ -87,7 +87,7 @@ C1 and C3–C4 need a D-RATS station and the owner's radios, and C6 needs the ha
 
 **Status 2026-12-08:**
 - D1, partly: Fast Data works both ways between the IC-9700 and the TM-D750, on simplex and through WX4GPB C and W4DOC C (test F1, 6 December; 0.3.11 to 0.3.17). The TM-D750 sends and receives data only as Fast Data. The ID-52 PLUS has not been tested in Fast mode.
-- Open fault: through W4DOC C, the TM-D750 sometimes holds or loses its later overs of a multi-over send (0.3.15, 0.3.17). Next test: `piece_gap_ms = 6000` on the D750, then `piece_bytes = 400`.
+- Open fault: through W4DOC C, the TM-D750 sometimes holds or loses its later overs of a multi-over send (0.3.15, 0.3.17). A test with `piece_gap_ms = 6000` on the D750 only (2026-12-10) lost the IC-9700's receipts to the D750's second overs and showed nothing about the fault. Next test: `piece_gap_ms = 6000` on both stations (0.3.27 or later), then `piece_bytes = 400`.
 - D2 (HW-8 matrix), D3 with D-RATS, D4 (performance report, N ≥ 10) and the exit criteria are not started. D5 is not implemented: the data mode is set per port, not chosen per peer as ADR-0005 describes.
 
 ### Phase E — Enhanced transport and full UI
