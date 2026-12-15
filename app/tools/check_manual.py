@@ -22,6 +22,11 @@ MANUAL = UI / "manual.md"
 
 # Bold words in the manual that are labels or emphasis of a value, not UI text.
 NOT_ON_SCREEN = {
+    # macOS's own words, in the manual's Mac install steps
+    "Applications",
+    "System Settings",
+    "Privacy & Security",
+    "Open Anyway",
 }
 
 errors = []
