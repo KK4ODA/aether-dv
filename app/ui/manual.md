@@ -12,9 +12,9 @@ Aether DV has two parts. The engine, `aetherdv`, owns the radios and keeps traff
 
 The Windows `.exe` installer puts the app in `%LOCALAPPDATA%\Aether DV`. The `.msi` installer puts it in `Program Files\Aether DV`. Both include the engine and the command line tools.
 
-On a Mac (Apple silicon), open the `.dmg` and drag **Aether DV** to **Applications**. The app is not notarised by Apple yet, so the first start is refused with "Apple could not verify Aether DV is free of malware". Click **Done**, open **System Settings**, then **Privacy & Security**, scroll down to the message about Aether DV and click **Open Anyway**. Updates from inside the app need no such step.
+On a Mac (Apple silicon), open the `.dmg` and drag **Aether DV** to **Applications**. The app is not notarised by Apple yet, so the first start is refused with "Apple could not verify Aether DV is free of malware". Click **Done**, open **System Settings**, then **Privacy & Security**, scroll down to the message about Aether DV and click **Open Anyway**. Confirm with your password, then start the app again and click **Open Anyway** in the box that appears. Updates from inside the app need no such step.
 
-Versions up to 0.3.27 carry no signature at all, and macOS calls them "damaged" instead. Open **Terminal** and run this line once, then start the app as usual:
+If the app still shows no window (one tester on macOS 26 Tahoe saw this), or macOS calls it "damaged" (versions up to 0.3.27 carry no signature), open **Terminal** and run this line once, then start the app as usual:
 
 ```
 xattr -dr com.apple.quarantine "/Applications/Aether DV.app"
